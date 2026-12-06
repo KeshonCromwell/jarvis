@@ -288,7 +288,6 @@ export function FinancesPage() {
         <div>
           <div className="page-header-eyebrow">FINANCES</div>
           <h1>Finances</h1>
-          <p>Manage individual accounts, savings goals, and track every dollar in and out per account.</p>
         </div>
         <span className="badge-delta accent tabular">
           Total Bank Balance {formatUsd(totalBank)}
@@ -412,7 +411,7 @@ export function FinancesPage() {
             <div style={{ fontSize: '12px', color: 'var(--text-secondary)', fontWeight: 500 }}>
               Add Account
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '0.85fr 1.2fr 0.7fr 0.8fr', gap: '8px' }}>
+            <div className="field-row-2">
               <select
                 value={type}
                 onChange={(e) => setType(e.target.value as BankAccount['type'])}
@@ -434,7 +433,7 @@ export function FinancesPage() {
               <input
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                placeholder="Account name (e.g., Main Checking)"
+                placeholder="Account name"
                 style={{
                   minWidth: 0,
                   padding: '9px 11px',
@@ -515,7 +514,7 @@ export function FinancesPage() {
             <input
               value={billName}
               onChange={(e) => setBillName(e.target.value)}
-              placeholder="Bill name (e.g., Rent, Electric, Netflix)"
+              placeholder="Bill name (e.g., Rent)"
               required
               style={{
                 minWidth: 0,
@@ -1926,7 +1925,7 @@ export function CalendarPage() {
 
   return (
     <section>
-      <div className="page-header" style={{ marginBottom: '16px' }}>
+      <div className="page-header">
         <div>
           <div className="page-header-eyebrow">CALENDAR · EXECUTIVE SCHEDULE</div>
           <h1>Calendar</h1>

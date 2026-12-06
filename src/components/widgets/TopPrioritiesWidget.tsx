@@ -70,8 +70,8 @@ export default function TopPrioritiesWidget() {
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          <div className="pill-tabs">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+          <div className="pill-tabs" style={{ gap: '3px', flexWrap: 'nowrap' }}>
             <button
               type="button"
               className={`pill-tab ${tab === 'today' ? 'active' : ''}`}

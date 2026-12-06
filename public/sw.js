@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jarvis-os-shell-v2'
+const CACHE_NAME = 'jarvis-os-shell-v3'
 
 self.addEventListener('install', (event) => {
   self.skipWaiting()
@@ -25,16 +25,16 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url)
   if (url.origin !== self.location.origin) return
 
-  // Network-first for HTML navigation so fresh deploys load cleanly, cache fallback when offline
-  if (event.request.mode === 'navigate') {
+  // Network-first for HTML navigation & manifest so updates apply immediately
+  if (event.request.mode === 'navigate' || url.pathname === '/manifest.webmanifest') {
     event.respondWith(
       fetch(event.request)
         .then((res) => {
           const copy = res.clone()
-          caches.open(CACHE_NAME).then((c) => c.put('/index.html', copy)).catch(() => {})
+          caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)).catch(() => {})
           return res
         })
-        .catch(() => caches.match('/index.html'))
+        .catch(() => caches.match(event.request))
     )
     return
   }

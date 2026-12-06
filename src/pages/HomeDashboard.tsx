@@ -89,9 +89,6 @@ export default function HomeDashboard({
         <div>
           <div className="page-header-eyebrow">{todayFormatted.toUpperCase()}</div>
           <h1>{operatorName ? `Welcome back, ${operatorName}.` : 'Command Center'}</h1>
-          {!operatorName && (
-            <p>A fresh canvas ready for your finances, priorities, goals, and schedule.</p>
-          )}
         </div>
 
         {!operatorName && (
