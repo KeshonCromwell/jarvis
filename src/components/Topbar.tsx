@@ -41,7 +41,7 @@ export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps
             {initials || <User size={13} />}
           </span>
           <span className="operator-name">
-            {displayName || 'Personal OS'}
+            {displayName || 'Profile'}
           </span>
         </button>
 

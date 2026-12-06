@@ -58,9 +58,11 @@ export default function SettingsPage() {
 
   function handleTestVoice() {
     testHandleRef.current?.stop()
-    const op = state.settings.operatorName?.trim() || 'Keshon'
+    const op = state.settings.operatorName?.trim()
     testHandleRef.current = speakWithJarvisEngine({
-      text: `At your service, ${op}. All local systems are online and calibrated.`,
+      text: op
+        ? `At your service, ${op}. All local systems are online and calibrated.`
+        : 'At your service. All local systems are online and calibrated.',
       settings: state.settings,
       voiceEnabled: true,
     })
@@ -167,7 +169,7 @@ export default function SettingsPage() {
                 <input
                   id="operator-name-setting"
                   value={state.settings.operatorName}
-                  placeholder="Keshon"
+                  placeholder="Enter your name"
                   onChange={(e) => updateSettings({ operatorName: e.target.value })}
                 />
               </div>
@@ -177,7 +179,7 @@ export default function SettingsPage() {
                 <input
                   id="phonetic-name-setting"
                   value={state.settings.phoneticOperatorName ?? ''}
-                  placeholder="Keyshawn (auto for Keshon)"
+                  placeholder="Optional phonetic spelling"
                   onChange={(e) => updateSettings({ phoneticOperatorName: e.target.value })}
                 />
               </div>
@@ -188,6 +190,7 @@ export default function SettingsPage() {
               <input
                 id="system-title-setting"
                 value={state.settings.systemTitle}
+                placeholder="Optional subtitle"
                 onChange={(e) => updateSettings({ systemTitle: e.target.value })}
               />
             </div>
@@ -255,7 +258,7 @@ export default function SettingsPage() {
 
               {voiceProvider === 'browser' && (
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  Browser synthesis uses installed OS voices (does not include actor voice clones). Choose <strong>ElevenLabs Clone</strong> or a local <strong>XTTS-v2 / Piper</strong> server to speak in a true Paul Bettany JARVIS clone. &ldquo;Keshon&rdquo; is always pronounced &ldquo;Keyshawn&rdquo;.
+                  Browser synthesis uses installed OS voices (does not include actor voice clones). Choose <strong>ElevenLabs Clone</strong> or a local <strong>XTTS-v2 / Piper</strong> server to speak in a cloned JARVIS voice.
                 </div>
               )}
 

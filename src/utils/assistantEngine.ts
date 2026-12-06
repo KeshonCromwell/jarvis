@@ -54,7 +54,7 @@ function buildOsSystemContext(state: JarvisState): string {
   const todayIso = getTodayIso()
   const tomorrowIso = addDaysIso(todayIso, 1)
   const telemetry = computeJarvisTelemetry(state)
-  const name = state.settings.operatorName?.trim() || 'Keshon'
+  const name = state.settings.operatorName?.trim() || 'the user'
 
   const todayBig3 = state.priorities
     .filter((p) => p.scope === 'daily' && p.isMajor && (!p.dateIso || p.dateIso === todayIso))
@@ -166,8 +166,8 @@ function executeModelActionTags(
 }
 
 /**
- * Deterministic direct command parser so Keshon can issue real OS mutations
- * immediately even before plugging in an external LLM.
+ * Deterministic direct command parser for instant real OS mutations
+ * even before plugging in an external LLM.
  */
 function tryDirectOsExecution(
   prompt: string,

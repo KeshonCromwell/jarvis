@@ -27,6 +27,10 @@ export function normalizeJarvisState(parsed: Partial<JarvisState> | null | undef
     settings: {
       ...FRESH_JARVIS_STATE.settings,
       ...(parsed.settings ?? {}),
+      systemTitle:
+        parsed.settings?.systemTitle === 'PERSONAL OS'
+          ? ''
+          : parsed.settings?.systemTitle ?? '',
     },
     widgets: (() => {
       if (!Array.isArray(parsed.widgets)) return FRESH_JARVIS_STATE.widgets

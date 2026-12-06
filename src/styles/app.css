@@ -4574,6 +4574,21 @@ input[type='time'] {
   .notion-workspace {
     grid-template-columns: 1fr;
   }
+  .fit-week-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .fit-calendar-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .calendar-week-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .workspace-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 940px) {
   .tx-form-grid,
   .bill-form-grid,
   .ceo-focus-bar,
@@ -4583,11 +4598,18 @@ input[type='time'] {
   .tasks-weekly-grid,
   .tasks-week-bottom-split,
   .goals-main-grid,
-  .health-cockpit-grid {
+  .health-cockpit-grid,
+  .fit-top-strip,
+  .fit-bottom-grid,
+  .calendar-week-grid,
+  .assistant-grid,
+  .workspace-grid-2,
+  .workspace-grid-3 {
     grid-template-columns: 1fr;
   }
 
-  .nutri-targets-grid {
+  .nutri-targets-grid,
+  .tasks-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -4595,34 +4617,11 @@ input[type='time'] {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
-  .fit-top-strip {
-    grid-template-columns: 1fr;
-  }
-
-  .fit-week-strip {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .fit-calendar-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-
-  .fit-bottom-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .tasks-kpi-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
   .notes-panel-fill {
     height: auto;
     max-height: 560px;
   }
 
-  .calendar-week-grid {
-    grid-template-columns: 1fr;
-  }
   .widget-span-compact,
   .widget-span-standard,
   .widget-span-wide,
@@ -4632,12 +4631,6 @@ input[type='time'] {
 
   .progression-pillars-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-
-  .assistant-grid,
-  .workspace-grid-2,
-  .workspace-grid-3 {
-    grid-template-columns: 1fr;
   }
 }
 

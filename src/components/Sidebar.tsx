@@ -103,7 +103,9 @@ export default function Sidebar() {
           {!collapsed && (
             <div className="brand-meta">
               <strong>J.A.R.V.I.S.</strong>
-              <span>{state.settings.systemTitle}</span>
+              {state.settings.systemTitle.trim() && (
+                <span>{state.settings.systemTitle}</span>
+              )}
             </div>
           )}
         </button>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import Sidebar from './components/Sidebar'
 import Topbar from './components/Topbar'
 import AssistantPage from './pages/AssistantPage'
@@ -20,6 +20,29 @@ import './styles/app.css'
 function JarvisShell() {
   const { state } = useJarvis()
   const [isCustomizing, setIsCustomizing] = useState(false)
+
+  useEffect(() => {
+    const isStandalone = window.matchMedia('(display-mode: standalone)').matches
+    const availW = window.screen?.availWidth ?? 0
+    const availH = window.screen?.availHeight ?? 0
+    if (!isStandalone || availW < 1024 || availH < 640) return
+
+    // If Chrome/Edge opened the standalone desktop app narrow or vertical, set a clean wide non-fullscreen window
+    const isNarrowOrVertical =
+      window.innerWidth < 1100 || window.innerHeight > window.innerWidth * 0.92
+    if (!isNarrowOrVertical) return
+
+    try {
+      const targetW = Math.min(1320, Math.max(1140, Math.round(availW * 0.82)))
+      const targetH = Math.min(840, Math.max(680, Math.round(availH * 0.84)))
+      const left = Math.max(0, Math.round((availW - targetW) / 2))
+      const top = Math.max(0, Math.round((availH - targetH) / 2))
+      window.resizeTo(targetW, targetH)
+      window.moveTo(left, top)
+    } catch {
+      // Ignore if host browser restricts window resizing
+    }
+  }, [])
 
   function renderActiveSection() {
     switch (state.activeSection) {
@@ -64,8 +87,8 @@ function JarvisShell() {
         <main className="os-content">{renderActiveSection()}</main>
 
         <footer className="os-footer">
-          <span>JARVIS PERSONAL OPERATING SYSTEM · PHASE 01</span>
-          <span>LOCAL-FIRST STORAGE · TAURI DESKTOP COMPATIBLE</span>
+          <span>J.A.R.V.I.S.</span>
+          <span>LOCAL-FIRST · CLOUD SYNC READY</span>
         </footer>
       </div>
     </div>

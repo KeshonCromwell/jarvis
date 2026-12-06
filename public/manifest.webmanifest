@@ -1,7 +1,7 @@
 {
-  "name": "J.A.R.V.I.S. — Personal Operating System",
-  "short_name": "JARVIS",
-  "description": "Personal Operating System for tasks, finances, calendar, projects, notes, nutrition, and fitness.",
+  "name": "J.A.R.V.I.S.",
+  "short_name": "J.A.R.V.I.S.",
+  "description": "Clean personal hub for tasks, finances, calendar, projects, notes, nutrition, and fitness.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -154,7 +154,7 @@ export const FRESH_JARVIS_STATE: JarvisState = {
   settings: {
     operatorName: '',
     phoneticOperatorName: '',
-    systemTitle: 'PERSONAL OS',
+    systemTitle: '',
     sidebarCollapsed: false,
     showNetWorth: false,
     ambientGlowIntensity: 'balanced',
