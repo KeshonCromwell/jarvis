@@ -297,6 +297,16 @@ export interface JarvisSettings {
   openaiModel?: string
 }
 
+export interface CloudSyncInfo {
+  configured: boolean
+  fromEnv: boolean
+  userId: string | null
+  userEmail: string | null
+  status: 'local-only' | 'connecting' | 'synced' | 'syncing' | 'error'
+  lastSyncedAt: string | null
+  error: string | null
+}
+
 export interface JarvisState {
   version: number
   activeSection: NavSectionId

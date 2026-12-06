@@ -1,6 +1,16 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { DASHBOARD_WIDGET_CATALOG, FRESH_JARVIS_STATE } from '../data/sampleData'
+import {
+  clearSupabaseConfig,
+  fetchCloudStateRow,
+  getSupabaseClient,
+  getSupabaseConfig,
+  saveSupabaseConfig,
+  subscribeToCloudState,
+  upsertCloudStateRow,
+  type CloudStateRow,
+} from '../utils/supabaseSync'
 import { getQuarterKey, getTodayIso, getWeekQuarterKey, getWeekStartIso } from '../utils/taskDates'
 import {
   clearJarvisState,
@@ -13,6 +23,7 @@ import type {
   AccountTransaction,
   BankAccount,
   BillItem,
+  CloudSyncInfo,
   DashboardWidgetConfig,
   FitnessProfile,
   JarvisSettings,
@@ -33,12 +44,226 @@ import type {
   WorkoutLog,
 } from '../types/jarvis'
 
+function serializeSyncContent(state: JarvisState): string {
+  const rest = { ...state }
+  delete (rest as Partial<JarvisState>).activeSection
+  return JSON.stringify(rest)
+}
+
 export function JarvisProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<JarvisState>(() => loadJarvisState())
+  const [configRevision, setConfigRevision] = useState(0)
+
+  const initialCfg = getSupabaseConfig()
+  const [cloudSync, setCloudSync] = useState<CloudSyncInfo>({
+    configured: Boolean(initialCfg),
+    fromEnv: Boolean(initialCfg?.fromEnv),
+    userId: null,
+    userEmail: null,
+    status: 'local-only',
+    lastSyncedAt: null,
+    error: null,
+  })
+
+  const stateRef = useRef<JarvisState>(state)
+  const skipNextPushRef = useRef(false)
+  const lastCloudUpdatedAtRef = useRef<string | null>(null)
+  const lastPushedSnapshotRef = useRef<string>(serializeSyncContent(state))
 
   useEffect(() => {
-    saveJarvisState(state)
+    stateRef.current = state
   }, [state])
+
+  const applyRemoteRow = useCallback((row: CloudStateRow) => {
+    if (lastCloudUpdatedAtRef.current && row.updatedAt === lastCloudUpdatedAtRef.current) {
+      return
+    }
+    lastCloudUpdatedAtRef.current = row.updatedAt
+    skipNextPushRef.current = true
+    setState((prev) => {
+      const normalized = normalizeJarvisState({
+        ...row.stateJson,
+        activeSection: prev.activeSection,
+      })
+      lastPushedSnapshotRef.current = serializeSyncContent(normalized)
+      return normalized
+    })
+    setCloudSync((prev) => ({
+      ...prev,
+      status: 'synced',
+      lastSyncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      error: null,
+    }))
+  }, [])
+
+  // Bootstrap Supabase auth session + initial pull + Realtime subscription
+  useEffect(() => {
+    const cfg = getSupabaseConfig()
+    const client = getSupabaseClient()
+
+    if (!cfg || !client) {
+      return
+    }
+
+    let unsubscribeRealtime: (() => void) | null = null
+    let cancelled = false
+
+    async function hydrateUserSession(userId: string, userEmail: string | null) {
+      if (!client || cancelled) return
+      setCloudSync((prev) => ({
+        ...prev,
+        configured: true,
+        fromEnv: cfg!.fromEnv,
+        userId,
+        userEmail,
+        status: 'connecting',
+        error: null,
+      }))
+
+      const { row, error } = await fetchCloudStateRow(client, userId)
+      if (cancelled) return
+
+      if (error) {
+        setCloudSync((prev) => ({
+          ...prev,
+          status: 'error',
+          error,
+        }))
+        return
+      }
+
+      if (row) {
+        applyRemoteRow(row)
+      } else {
+        // First sign-in with no cloud data yet: upload current local state
+        const ts = new Date().toISOString()
+        lastCloudUpdatedAtRef.current = ts
+        const pushRes = await upsertCloudStateRow(client, userId, stateRef.current, ts)
+        if (cancelled) return
+        if (pushRes.error) {
+          setCloudSync((prev) => ({ ...prev, status: 'error', error: pushRes.error ?? null }))
+        } else {
+          lastPushedSnapshotRef.current = serializeSyncContent(stateRef.current)
+          setCloudSync((prev) => ({
+            ...prev,
+            status: 'synced',
+            lastSyncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            error: null,
+          }))
+        }
+      }
+
+      unsubscribeRealtime?.()
+      unsubscribeRealtime = subscribeToCloudState(client, userId, (remoteRow) => {
+        if (!cancelled) applyRemoteRow(remoteRow)
+      })
+    }
+
+    client.auth.getSession().then(({ data }) => {
+      if (cancelled) return
+      const sessionUser = data.session?.user
+      if (sessionUser) {
+        void hydrateUserSession(sessionUser.id, sessionUser.email ?? null)
+      } else {
+        setCloudSync({
+          configured: true,
+          fromEnv: cfg.fromEnv,
+          userId: null,
+          userEmail: null,
+          status: 'local-only',
+          lastSyncedAt: null,
+          error: null,
+        })
+      }
+    })
+
+    const { data: authSub } = client.auth.onAuthStateChange((_event, session) => {
+      if (cancelled) return
+      const u = session?.user
+      if (u) {
+        void hydrateUserSession(u.id, u.email ?? null)
+      } else {
+        unsubscribeRealtime?.()
+        unsubscribeRealtime = null
+        lastCloudUpdatedAtRef.current = null
+        setCloudSync({
+          configured: true,
+          fromEnv: cfg.fromEnv,
+          userId: null,
+          userEmail: null,
+          status: 'local-only',
+          lastSyncedAt: null,
+          error: null,
+        })
+      }
+    })
+
+    return () => {
+      cancelled = true
+      unsubscribeRealtime?.()
+      authSub.subscription.unsubscribe()
+    }
+  }, [configRevision, applyRemoteRow])
+
+  // Pull latest cloud state whenever waking mobile app or returning to tab
+  useEffect(() => {
+    if (!cloudSync.userId) return
+    const activeUserId = cloudSync.userId
+    function handleResume() {
+      if (document.visibilityState !== 'visible') return
+      const client = getSupabaseClient()
+      if (!client) return
+      void fetchCloudStateRow(client, activeUserId).then(({ row }) => {
+        if (row) applyRemoteRow(row)
+      })
+    }
+    document.addEventListener('visibilitychange', handleResume)
+    window.addEventListener('focus', handleResume)
+    return () => {
+      document.removeEventListener('visibilitychange', handleResume)
+      window.removeEventListener('focus', handleResume)
+    }
+  }, [cloudSync.userId, applyRemoteRow])
+
+  // Save locally + debounced cloud push when signed in
+  useEffect(() => {
+    saveJarvisState(state)
+
+    if (skipNextPushRef.current) {
+      skipNextPushRef.current = false
+      return
+    }
+
+    const activeUserId = cloudSync.userId
+    if (!activeUserId) return
+
+    const contentSnapshot = serializeSyncContent(state)
+    if (contentSnapshot === lastPushedSnapshotRef.current) {
+      return
+    }
+
+    const timer = window.setTimeout(async () => {
+      const client = getSupabaseClient()
+      if (!client) return
+      setCloudSync((prev) => ({ ...prev, status: 'syncing', error: null }))
+      const ts = new Date().toISOString()
+      lastCloudUpdatedAtRef.current = ts
+      const res = await upsertCloudStateRow(client, activeUserId, stateRef.current, ts)
+      if (res.error) {
+        setCloudSync((prev) => ({ ...prev, status: 'error', error: res.error ?? null }))
+      } else {
+        lastPushedSnapshotRef.current = serializeSyncContent(stateRef.current)
+        setCloudSync((prev) => ({
+          ...prev,
+          status: 'synced',
+          lastSyncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          error: null,
+        }))
+      }
+    }, 600)
+
+    return () => window.clearTimeout(timer)
+  }, [state, cloudSync.userId])
 
   function setActiveSection(section: NavSectionId) {
     setState((prev) => ({ ...prev, activeSection: section }))
@@ -1019,6 +1244,84 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     setState(fresh)
   }
 
+  function saveCloudConfig(url: string, anonKey: string): boolean {
+    const ok = saveSupabaseConfig(url, anonKey)
+    if (ok) {
+      setCloudSync({
+        configured: true,
+        fromEnv: false,
+        userId: null,
+        userEmail: null,
+        status: 'local-only',
+        lastSyncedAt: null,
+        error: null,
+      })
+      setConfigRevision((r) => r + 1)
+    }
+    return ok
+  }
+
+  function clearCloudConfig() {
+    const client = getSupabaseClient()
+    if (client) void client.auth.signOut()
+    clearSupabaseConfig()
+    lastCloudUpdatedAtRef.current = null
+    setCloudSync({
+      configured: false,
+      fromEnv: false,
+      userId: null,
+      userEmail: null,
+      status: 'local-only',
+      lastSyncedAt: null,
+      error: null,
+    })
+    setConfigRevision((r) => r + 1)
+  }
+
+  async function signInCloud(email: string, password: string) {
+    const client = getSupabaseClient()
+    if (!client) return { ok: false, error: 'Connect Supabase project URL and key first.' }
+    const { error } = await client.auth.signInWithPassword({ email: email.trim(), password })
+    if (error) return { ok: false, error: error.message }
+    return { ok: true }
+  }
+
+  async function signUpCloud(email: string, password: string) {
+    const client = getSupabaseClient()
+    if (!client) return { ok: false, error: 'Connect Supabase project URL and key first.' }
+    const { data, error } = await client.auth.signUp({ email: email.trim(), password })
+    if (error) return { ok: false, error: error.message }
+    if (!data.session) {
+      return { ok: true, needsConfirmation: true }
+    }
+    return { ok: true }
+  }
+
+  async function signOutCloud() {
+    const client = getSupabaseClient()
+    if (client) await client.auth.signOut()
+  }
+
+  async function syncNow() {
+    const client = getSupabaseClient()
+    if (!client || !cloudSync.userId) return
+    setCloudSync((prev) => ({ ...prev, status: 'syncing', error: null }))
+    const ts = new Date().toISOString()
+    lastCloudUpdatedAtRef.current = ts
+    const res = await upsertCloudStateRow(client, cloudSync.userId, stateRef.current, ts)
+    if (res.error) {
+      setCloudSync((prev) => ({ ...prev, status: 'error', error: res.error ?? null }))
+    } else {
+      lastPushedSnapshotRef.current = serializeSyncContent(stateRef.current)
+      setCloudSync((prev) => ({
+        ...prev,
+        status: 'synced',
+        lastSyncedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        error: null,
+      }))
+    }
+  }
+
   return (
     <JarvisContext.Provider
       value={{
@@ -1091,6 +1394,13 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         updatePillarScore,
         importBackupJson,
         resetAllData,
+        cloudSync,
+        saveCloudConfig,
+        clearCloudConfig,
+        signInCloud,
+        signUpCloud,
+        signOutCloud,
+        syncNow,
       }}
     >
       {children}

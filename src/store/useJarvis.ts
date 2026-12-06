@@ -3,6 +3,7 @@ import type {
   AccountTransaction,
   BankAccount,
   BillItem,
+  CloudSyncInfo,
   FitnessProfile,
   JarvisSettings,
   JarvisState,
@@ -129,6 +130,16 @@ export interface JarvisContextValue {
   updatePillarScore: (pillarId: string, score: number, consistencyDays?: number) => void
   importBackupJson: (rawJson: string) => { ok: boolean; error?: string }
   resetAllData: () => void
+  cloudSync: CloudSyncInfo
+  saveCloudConfig: (url: string, anonKey: string) => boolean
+  clearCloudConfig: () => void
+  signInCloud: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>
+  signUpCloud: (
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; needsConfirmation?: boolean; error?: string }>
+  signOutCloud: () => Promise<void>
+  syncNow: () => Promise<void>
 }
 
 export const JarvisContext = createContext<JarvisContextValue | null>(null)

@@ -2,10 +2,13 @@ import { useRef, useState } from 'react'
 import {
   ArrowUpRight,
   BookOpen,
+  Cloud,
   Cpu,
   Database,
   Download,
   HardDrive,
+  LogOut,
+  RefreshCw,
   RotateCcw,
   Sliders,
   Upload,
@@ -25,9 +28,22 @@ export default function SettingsPage() {
     resetWidgetLayout,
     importBackupJson,
     resetAllData,
+    cloudSync,
+    saveCloudConfig,
+    clearCloudConfig,
+    signInCloud,
+    signUpCloud,
+    signOutCloud,
+    syncNow,
   } = useJarvis()
   const [confirmReset, setConfirmReset] = useState(false)
   const [backupStatus, setBackupStatus] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  const [supaUrl, setSupaUrl] = useState('')
+  const [supaKey, setSupaKey] = useState('')
+  const [authEmail, setAuthEmail] = useState('')
+  const [authPassword, setAuthPassword] = useState('')
+  const [authMsg, setAuthMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
+  const [authBusy, setAuthBusy] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const testHandleRef = useRef<SpeechHandle | null>(null)
 
@@ -77,6 +93,47 @@ export default function SettingsPage() {
       }
     }
     reader.readAsText(file)
+  }
+
+  function handleSaveSupabase(e: React.FormEvent) {
+    e.preventDefault()
+    const ok = saveCloudConfig(supaUrl, supaKey)
+    if (!ok) {
+      setAuthMsg({
+        tone: 'err',
+        text: 'Enter a valid Supabase Project URL (https://...) and anon key.',
+      })
+      return
+    }
+    setSupaUrl('')
+    setSupaKey('')
+    setAuthMsg({ tone: 'ok', text: 'Supabase connected! Sign in or create an account below.' })
+  }
+
+  async function handleCloudAuth(mode: 'signin' | 'signup') {
+    if (!authEmail.trim() || authPassword.length < 6) {
+      setAuthMsg({ tone: 'err', text: 'Enter your email and a password (6+ characters).' })
+      return
+    }
+    setAuthBusy(true)
+    setAuthMsg(null)
+    const res =
+      mode === 'signin'
+        ? await signInCloud(authEmail, authPassword)
+        : await signUpCloud(authEmail, authPassword)
+    setAuthBusy(false)
+
+    if (!res.ok) {
+      setAuthMsg({ tone: 'err', text: res.error ?? 'Authentication failed.' })
+    } else if ('needsConfirmation' in res && res.needsConfirmation) {
+      setAuthMsg({
+        tone: 'ok',
+        text: 'Account created! Check your email to confirm, then sign in.',
+      })
+    } else {
+      setAuthPassword('')
+      setAuthMsg({ tone: 'ok', text: 'Signed in — PC & phone sync is now active.' })
+    }
   }
 
   return (
@@ -536,6 +593,171 @@ export default function SettingsPage() {
           </div>
         </article>
       </div>
+
+      {/* Cloud Sync (Windows PC <-> iPhone / Android) */}
+      <article className="os-panel" style={{ marginTop: '16px' }}>
+        <div className="os-panel-header">
+          <div>
+            <h2 className="os-panel-title">Cloud Sync (PC ↔ Phone)</h2>
+            <p className="os-panel-subtitle">
+              Keep your Windows app and phone live-synced in real time using Supabase
+            </p>
+          </div>
+          <span className="os-icon-tile">
+            <Cloud
+              size={16}
+              style={{
+                color: cloudSync.userId ? 'var(--emerald)' : 'var(--text-muted)',
+              }}
+            />
+          </span>
+        </div>
+
+        {!cloudSync.configured ? (
+          <form className="form-stack" onSubmit={handleSaveSupabase}>
+            <div className="field-row-2">
+              <div className="field-group">
+                <label htmlFor="supa-url">Supabase Project URL</label>
+                <input
+                  id="supa-url"
+                  value={supaUrl}
+                  onChange={(e) => setSupaUrl(e.target.value)}
+                  placeholder="https://xxxxx.supabase.co"
+                />
+              </div>
+              <div className="field-group">
+                <label htmlFor="supa-key">Supabase Anon Public Key</label>
+                <input
+                  id="supa-key"
+                  value={supaKey}
+                  onChange={(e) => setSupaKey(e.target.value)}
+                  placeholder="eyJ..."
+                />
+              </div>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+              <button type="submit" className="os-btn os-btn-primary">
+                <Cloud size={13} />
+                Connect Supabase
+              </button>
+              <span style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                Stored locally on this device (or configured via Vercel env vars for all devices).
+              </span>
+            </div>
+          </form>
+        ) : !cloudSync.userId ? (
+          <div className="form-stack">
+            <div className="field-row-2">
+              <div className="field-group">
+                <label htmlFor="cloud-email">Email</label>
+                <input
+                  id="cloud-email"
+                  type="email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  placeholder="you@example.com"
+                />
+              </div>
+              <div className="field-group">
+                <label htmlFor="cloud-pass">Password</label>
+                <input
+                  id="cloud-pass"
+                  type="password"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  placeholder="6+ characters"
+                />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="os-btn os-btn-primary"
+                disabled={authBusy}
+                onClick={() => void handleCloudAuth('signin')}
+              >
+                {authBusy ? 'Signing in...' : 'Sign In'}
+              </button>
+              <button
+                type="button"
+                className="os-btn"
+                disabled={authBusy}
+                onClick={() => void handleCloudAuth('signup')}
+              >
+                Create Account
+              </button>
+              {!cloudSync.fromEnv && (
+                <button
+                  type="button"
+                  className="os-btn os-btn-ghost"
+                  onClick={clearCloudConfig}
+                >
+                  Change Project
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div
+            className="os-subcard"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '12px',
+              flexWrap: 'wrap',
+            }}
+          >
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span className="status-pulse" />
+                <strong style={{ fontSize: '13.5px' }}>
+                  Synced as {cloudSync.userEmail}
+                </strong>
+              </div>
+              <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '3px' }}>
+                {cloudSync.status === 'syncing'
+                  ? 'Saving changes to cloud...'
+                  : cloudSync.status === 'error'
+                    ? `Sync error: ${cloudSync.error}`
+                    : `Auto-sync active${cloudSync.lastSyncedAt ? ` · Last synced ${cloudSync.lastSyncedAt}` : ''}`}
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="os-btn"
+                onClick={() => void syncNow()}
+              >
+                <RefreshCw size={13} />
+                Sync Now
+              </button>
+              <button
+                type="button"
+                className="os-btn os-btn-ghost"
+                onClick={() => void signOutCloud()}
+              >
+                <LogOut size={13} />
+                Sign Out
+              </button>
+            </div>
+          </div>
+        )}
+
+        {authMsg && (
+          <div
+            style={{
+              marginTop: '10px',
+              fontSize: '12px',
+              color: authMsg.tone === 'ok' ? 'var(--emerald)' : 'var(--rose)',
+            }}
+          >
+            {authMsg.text}
+          </div>
+        )}
+      </article>
     </section>
   )
 }

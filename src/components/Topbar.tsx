@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Bell, Search, SlidersHorizontal, User } from 'lucide-react'
+import { Bell, Cloud, Search, SlidersHorizontal, User } from 'lucide-react'
 import { NAV_ITEMS } from '../data/sampleData'
 import { useJarvis } from '../store/useJarvis'
 
@@ -9,7 +9,7 @@ interface TopbarProps {
 }
 
 export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps) {
-  const { state, setActiveSection } = useJarvis()
+  const { state, setActiveSection, cloudSync } = useJarvis()
   const [query, setQuery] = useState('')
 
   const activeNav = NAV_ITEMS.find((item) => item.id === state.activeSection) ?? NAV_ITEMS[0]
@@ -109,6 +109,39 @@ export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps
             </div>
           )}
         </div>
+
+        {cloudSync.configured && (
+          <button
+            type="button"
+            className="os-btn"
+            style={{ height: '32px', padding: '0 10px', fontSize: '11.5px', gap: '6px' }}
+            onClick={() => setActiveSection('settings')}
+            title={
+              cloudSync.userEmail
+                ? `Cloud synced as ${cloudSync.userEmail}`
+                : 'Sign in to sync PC and phone'
+            }
+          >
+            <Cloud
+              size={13}
+              style={{
+                color:
+                  cloudSync.status === 'synced' || cloudSync.status === 'syncing'
+                    ? 'var(--emerald)'
+                    : cloudSync.status === 'error'
+                      ? 'var(--rose)'
+                      : 'var(--text-muted)',
+              }}
+            />
+            <span>
+              {cloudSync.userId
+                ? cloudSync.status === 'syncing'
+                  ? 'Syncing'
+                  : 'Synced'
+                : 'Sign In'}
+            </span>
+          </button>
+        )}
 
         {state.activeSection === 'home' && (
           <button
