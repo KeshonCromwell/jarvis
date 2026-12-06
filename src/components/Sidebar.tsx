@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import {
   Activity,
   Bot,
@@ -7,10 +8,12 @@ import {
   ChevronRight,
   FolderKanban,
   Home,
+  LayoutGrid,
   NotebookPen,
   Settings,
   Utensils,
   Wallet,
+  X,
 } from 'lucide-react'
 import { NAV_ITEMS } from '../data/sampleData'
 import { useJarvis } from '../store/useJarvis'
@@ -29,9 +32,20 @@ const SECTION_ICONS: Record<NavSectionId, typeof Home> = {
   settings: Settings,
 }
 
+const PRIMARY_MOBILE_TABS: NavSectionId[] = ['home', 'tasks', 'calendar', 'fitness']
+
 export default function Sidebar() {
   const { state, setActiveSection, updateSettings } = useJarvis()
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const collapsed = state.settings.sidebarCollapsed
+
+  const moreItems = NAV_ITEMS.filter((item) => !PRIMARY_MOBILE_TABS.includes(item.id))
+  const isMoreActive = moreItems.some((item) => item.id === state.activeSection)
+
+  function handleMobileNav(section: NavSectionId) {
+    setActiveSection(section)
+    setMobileMenuOpen(false)
+  }
 
   const groups: Array<{ key: 'core' | 'life' | 'system'; label: string }> = [
     { key: 'core', label: 'Core Workspace' },
@@ -44,7 +58,8 @@ export default function Sidebar() {
   }
 
   return (
-    <aside className={`os-rail ${collapsed ? 'collapsed' : ''}`} aria-label="Primary Navigation">
+    <>
+      <aside className={`os-rail ${collapsed ? 'collapsed' : ''}`} aria-label="Primary Navigation">
       <div className="rail-header">
         <button
           type="button"
@@ -162,5 +177,93 @@ export default function Sidebar() {
         </div>
       </div>
     </aside>
+
+      {/* Mobile Bottom Tab Bar & More Sheet (shown <= 820px only) */}
+      <nav className="mobile-tabbar" aria-label="Mobile Navigation">
+        {PRIMARY_MOBILE_TABS.map((id) => {
+          const item = NAV_ITEMS.find((n) => n.id === id)
+          if (!item) return null
+          const Icon = SECTION_ICONS[id]
+          const isActive = state.activeSection === id
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`mobile-tab-btn ${isActive ? 'active' : ''}`}
+              onClick={() => handleMobileNav(id)}
+              aria-current={isActive ? 'page' : undefined}
+            >
+              <Icon size={19} strokeWidth={isActive ? 2.1 : 1.75} />
+              <span>{item.shortLabel}</span>
+            </button>
+          )
+        })}
+
+        <button
+          type="button"
+          className={`mobile-tab-btn ${mobileMenuOpen || isMoreActive ? 'active' : ''}`}
+          onClick={() => setMobileMenuOpen((prev) => !prev)}
+          aria-expanded={mobileMenuOpen}
+          aria-label="Open all sections"
+        >
+          <LayoutGrid size={19} strokeWidth={mobileMenuOpen || isMoreActive ? 2.1 : 1.75} />
+          <span>More</span>
+        </button>
+      </nav>
+
+      {mobileMenuOpen && (
+        <div
+          className="mobile-sheet-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          role="dialog"
+          aria-label="All OS Sections"
+        >
+          <div className="mobile-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="mobile-sheet-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <strong style={{ fontSize: '13.5px', letterSpacing: '0.16em' }}>J.A.R.V.I.S.</strong>
+                <span style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--text-muted)' }}>
+                  ALL MODULES
+                </span>
+              </div>
+              <button
+                type="button"
+                className="os-icon-btn"
+                style={{ width: '30px', height: '30px' }}
+                onClick={() => setMobileMenuOpen(false)}
+                aria-label="Close navigation menu"
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            <div className="mobile-sheet-grid">
+              {moreItems.map((item) => {
+                const Icon = SECTION_ICONS[item.id]
+                const isActive = state.activeSection === item.id
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`mobile-sheet-item ${isActive ? 'active' : ''}`}
+                    onClick={() => handleMobileNav(item.id)}
+                  >
+                    <Icon size={18} strokeWidth={1.85} />
+                    <div style={{ minWidth: 0, textAlign: 'left' }}>
+                      <div style={{ fontSize: '13px', fontWeight: 550, color: 'var(--text-primary)' }}>
+                        {item.label}
+                      </div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        {item.subtitle}
+                      </div>
+                    </div>
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   )
 }
