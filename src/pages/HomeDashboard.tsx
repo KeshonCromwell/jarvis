@@ -93,6 +93,7 @@ export default function HomeDashboard({
 
         {!operatorName && (
           <form
+            className="home-name-form"
             onSubmit={handleSaveName}
             style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
           >

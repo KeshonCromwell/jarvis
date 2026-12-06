@@ -106,7 +106,11 @@ export function loadJarvisState(): JarvisState {
     if (!raw) return FRESH_JARVIS_STATE
 
     const parsed = JSON.parse(raw) as Partial<JarvisState>
-    return normalizeJarvisState(parsed)
+    const normalized = normalizeJarvisState(parsed)
+    return {
+      ...normalized,
+      activeSection: 'home',
+    }
   } catch {
     return FRESH_JARVIS_STATE
   }

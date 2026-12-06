@@ -1945,7 +1945,7 @@ export function CalendarPage() {
                   <h2 className="os-panel-title" style={{ fontSize: '18px' }}>
                     {calendarView === 'week' ? weekRangeTitle : monthTitle}
                   </h2>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
+                  <div className="cal-legend-row" style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px', flexWrap: 'wrap' }}>
                     <span className="calendar-day-tag" style={{ fontSize: '9.5px', padding: '1px 6px' }}>Event</span>
                     <span className="calendar-day-tag appointment" style={{ fontSize: '9.5px', padding: '1px 6px' }}>Appointment</span>
                     <span className="calendar-day-tag deadline" style={{ fontSize: '9.5px', padding: '1px 6px' }}>Deadline</span>
@@ -2097,7 +2097,7 @@ export function CalendarPage() {
                             </span>
                           ))}
                           {extraCount > 0 && (
-                            <span style={{ fontSize: '9.5px', color: 'var(--text-muted)', paddingLeft: '2px' }}>
+                            <span className="cal-extra-count" style={{ fontSize: '9.5px', color: 'var(--text-muted)', paddingLeft: '2px' }}>
                               +{extraCount} more
                             </span>
                           )}
@@ -2257,8 +2257,9 @@ export function CalendarPage() {
 
               {selectedDayBig3.length < 3 && (
                 <form
+                  className="priority-add-form"
                   onSubmit={handleAddBig3ForSelectedDay}
-                  style={{ display: 'flex', gap: '6px', marginTop: 'auto' }}
+                  style={{ gap: '6px', marginTop: 'auto' }}
                 >
                   <input
                     value={big3Draft}
