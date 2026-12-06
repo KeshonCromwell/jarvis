@@ -152,7 +152,7 @@ export function FinancesPage() {
   const [partialPayInput, setPartialPayInput] = useState('')
 
   const [emailSyncOpen, setEmailSyncOpen] = useState(false)
-  const [emailSyncTab, setEmailSyncTab] = useState<'paste' | 'gmail'>('paste')
+  const [emailSyncTab, setEmailSyncTab] = useState<'paste' | 'gmail'>('gmail')
   const [rawBillEmailText, setRawBillEmailText] = useState('')
   const [emailTargetBillId, setEmailTargetBillId] = useState<string>('auto')
   const [emailSyncMsg, setEmailSyncMsg] = useState<string | null>(null)
@@ -160,6 +160,8 @@ export function FinancesPage() {
   const [ingestBusy, setIngestBusy] = useState(false)
   const [pendingInboxEmails, setPendingInboxEmails] = useState<BillInboxEvent[]>([])
   const [recentInboxEmails, setRecentInboxEmails] = useState<BillInboxEvent[]>([])
+  const [pendingAmountDrafts, setPendingAmountDrafts] = useState<Record<string, string>>({})
+  const [showScriptPreview, setShowScriptPreview] = useState(false)
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
   const [watchSenderDraft, setWatchSenderDraft] = useState('')
 
@@ -353,7 +355,7 @@ export function FinancesPage() {
     for (var j = 0; j < msgs.length; j++) {
       var m = msgs[j];
       if (m.getDate().getTime() < cutoffMs) continue;
-      var msgKey = 'sent_v2_' + m.getId();
+      var msgKey = 'sent_v3_' + m.getId();
       if (props.getProperty(msgKey)) continue;
       queue.push({ msg: m, key: msgKey, ts: m.getDate().getTime() });
     }
@@ -376,11 +378,13 @@ export function FinancesPage() {
       })
     });
     var code = res.getResponseCode();
+    var bodyText = res.getContentText();
     if (code >= 200 && code < 300) {
       props.setProperty(item.key, '1');
       syncedCount++;
+      Logger.log((m.getSubject() || '(no subject)') + ' -> HTTP ' + code + ': ' + bodyText);
     } else {
-      throw new Error('HTTP ' + code + ': ' + res.getContentText());
+      throw new Error('HTTP ' + code + ': ' + bodyText);
     }
   }
   Logger.log('Matched ' + threads.length + ' thread(s), checked ' + syncedCount + ' email(s) oldest-to-newest.');
@@ -405,6 +409,19 @@ export function FinancesPage() {
       setEmailSyncMsg('Type a company email or domain first (example: duke-energy.com).')
     }
     return nextList
+  }
+
+  function broadenWatchSender(senderToReplace: string, domainPart: string) {
+    const cleanDomain = domainPart.trim().toLowerCase()
+    const filtered = watchSenderList.filter((s) => {
+      const low = s.toLowerCase()
+      return low !== senderToReplace.toLowerCase() && !low.endsWith(`@${cleanDomain}`) && low !== cleanDomain
+    })
+    const nextList = [...filtered, domainPart.trim()]
+    updateSettings({ billWatchSenders: nextList.join(', ') })
+    setEmailSyncMsg(
+      `Switched to @${domainPart} so every email from that company is watched. Click "Copy Gmail Script" and paste into script.google.com → Save → Run.`
+    )
   }
 
   function removeWatchSender(senderToRemove: string) {
@@ -433,21 +450,30 @@ export function FinancesPage() {
         fetchPendingBillEmails(client, cloudSync.userId),
         fetchRecentBillEmails(client, cloudSync.userId, 8),
       ])
-      if (!recentRes.error) {
+      if (recentRes.error) {
+        setEmailSyncMsg(recentRes.error)
+      } else {
         setRecentInboxEmails(recentRes.events)
       }
       if (!inboxRes.error) {
         const chronologicalEvents = [...inboxRes.events].sort((a, b) =>
           a.receivedAt.localeCompare(b.receivedAt)
         )
-        if (autoApplyBills && chronologicalEvents.length > 0) {
+        const autoApplicable = autoApplyBills
+          ? chronologicalEvents.filter((ev) => ev.amount !== null && ev.amount > 0)
+          : []
+        const remainingPending = autoApplyBills
+          ? inboxRes.events.filter((ev) => ev.amount === null || ev.amount <= 0)
+          : inboxRes.events
+
+        if (autoApplicable.length > 0) {
           let appliedCount = 0
-          for (const ev of chronologicalEvents) {
+          for (const ev of autoApplicable) {
             upsertBillFromEmail(ev)
             await markBillInboxEventStatus(client, ev.id, 'applied')
             appliedCount++
           }
-          setPendingInboxEmails([])
+          setPendingInboxEmails(remainingPending)
           const refreshedRecent = await fetchRecentBillEmails(client, cloudSync.userId, 8)
           if (!refreshedRecent.error) setRecentInboxEmails(refreshedRecent.events)
           if (appliedCount > 0) {
@@ -456,17 +482,21 @@ export function FinancesPage() {
             )
           }
         } else {
-          setPendingInboxEmails(inboxRes.events)
-          if (manualCheck && inboxRes.events.length === 0) {
+          setPendingInboxEmails(remainingPending)
+          if (manualCheck && remainingPending.length === 0 && !recentRes.error) {
             if (recentRes.events.length === 0) {
               setEmailSyncMsg(
-                'No emails have arrived from Google Apps Script yet. Click "Copy Gmail Script", paste it over the old code in script.google.com → Save → click Run once to pull the last 90 days.'
+                'No emails have arrived from Google Apps Script yet. Click "Copy Gmail Script", paste it over the old code in script.google.com → Save → click Run once.'
               )
             } else {
               setEmailSyncMsg(
-                `Checked — ${recentRes.events.length} recent bill email(s) synced (listed below). Use Re-apply if you need to re-add one to Finances.`
+                `Checked — ${recentRes.events.length} recent email(s) synced (listed below). Use Re-apply if you need to re-add one to Finances.`
               )
             }
+          } else if (manualCheck && remainingPending.length > 0) {
+            setEmailSyncMsg(
+              `Found ${remainingPending.length} email(s) that did not list a dollar amount — enter the balance below to add to Finances.`
+            )
           }
         }
       } else {
@@ -515,23 +545,30 @@ export function FinancesPage() {
       const chronologicalEvents = [...inboxRes.events].sort((a, b) =>
         a.receivedAt.localeCompare(b.receivedAt)
       )
-      if (autoApplyBills && chronologicalEvents.length > 0) {
-        for (const ev of chronologicalEvents) {
+      const autoApplicable = autoApplyBills
+        ? chronologicalEvents.filter((ev) => ev.amount !== null && ev.amount > 0)
+        : []
+      const remainingPending = autoApplyBills
+        ? inboxRes.events.filter((ev) => ev.amount === null || ev.amount <= 0)
+        : inboxRes.events
+
+      if (autoApplicable.length > 0) {
+        for (const ev of autoApplicable) {
           upsertBillFromEmail(ev)
           await markBillInboxEventStatus(client, ev.id, 'applied')
         }
-        setPendingInboxEmails([])
+        setPendingInboxEmails(remainingPending)
         const refreshedRecent = await fetchRecentBillEmails(client, uid, 8)
         if (active && !refreshedRecent.error) setRecentInboxEmails(refreshedRecent.events)
         if (active) {
           setEmailSyncMsg(
-            `Synced ${chronologicalEvents.length} incoming bill ${
-              chronologicalEvents.length === 1 ? 'update' : 'updates'
+            `Synced ${autoApplicable.length} incoming bill ${
+              autoApplicable.length === 1 ? 'update' : 'updates'
             } automatically from Gmail.`
           )
         }
       } else {
-        setPendingInboxEmails(inboxRes.events)
+        setPendingInboxEmails(remainingPending)
       }
     })()
     return () => {
@@ -559,10 +596,27 @@ export function FinancesPage() {
     )
   }
 
-  function copyHelperText(label: string, value: string) {
-    navigator.clipboard?.writeText(value).catch(() => {})
+  function copyHelperText(label: string, value: string): boolean {
+    let copied = false
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(value).catch(() => {})
+      copied = true
+    }
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = value
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      copied = document.execCommand('copy') || copied
+      document.body.removeChild(ta)
+    } catch {
+      // Ignore fallback error
+    }
     setCopiedLabel(label)
     window.setTimeout(() => setCopiedLabel(null), 2200)
+    return copied
   }
 
   const webhookOrigin =
@@ -858,19 +912,12 @@ export function FinancesPage() {
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
               <div>
-                <div style={{ fontSize: '13.5px', fontWeight: 550 }}>Utility Email Importer & Gmail Filter</div>
+                <div style={{ fontSize: '13.5px', fontWeight: 550 }}>Bill Email Sync</div>
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                  Test with a pasted bill email now, or connect Gmail to auto-forward only chosen company bills
+                  Watch billing companies in Gmail to auto-create and update bills on Finances
                 </div>
               </div>
               <div className="pill-tabs">
-                <button
-                  type="button"
-                  className={`pill-tab ${emailSyncTab === 'paste' ? 'active' : ''}`}
-                  onClick={() => setEmailSyncTab('paste')}
-                >
-                  Paste / Test Email
-                </button>
                 <button
                   type="button"
                   className={`pill-tab ${emailSyncTab === 'gmail' ? 'active' : ''}`}
@@ -879,7 +926,14 @@ export function FinancesPage() {
                     if (cloudSync.userId) void refreshGmailSyncState(false)
                   }}
                 >
-                  Gmail Auto-Filter
+                  Gmail Sync
+                </button>
+                <button
+                  type="button"
+                  className={`pill-tab ${emailSyncTab === 'paste' ? 'active' : ''}`}
+                  onClick={() => setEmailSyncTab('paste')}
+                >
+                  Manual Paste
                 </button>
               </div>
             </div>
@@ -1069,8 +1123,8 @@ export function FinancesPage() {
                               {domainPart && !domainAlreadyWatched && (
                                 <button
                                   type="button"
-                                  title={`Watch all emails from @${domainPart} in case the company sends from multiple addresses`}
-                                  onClick={() => saveWatchSenders(domainPart)}
+                                  title={`Replace with @${domainPart} so every email from that company is matched cleanly`}
+                                  onClick={() => broadenWatchSender(senderItem, domainPart)}
                                   style={{
                                     background: 'rgba(255, 255, 255, 0.08)',
                                     border: '1px solid rgba(16, 185, 129, 0.35)',
@@ -1081,7 +1135,7 @@ export function FinancesPage() {
                                     padding: '1px 6px',
                                   }}
                                 >
-                                  + All @{domainPart}
+                                  Use @{domainPart}
                                 </button>
                               )}
                               <button
@@ -1153,22 +1207,16 @@ export function FinancesPage() {
                                   return
                                 }
                                 const snippet = buildAppsScriptSnippet(effectiveSenders, webhookUrl)
-                                copyHelperText('script', snippet)
+                                const ok = copyHelperText('script', snippet)
                                 setEmailSyncMsg(
-                                  `Copied Gmail Script for: ${effectiveSenders.join(', ')}. Now paste it in script.google.com → Save → Run.`
+                                  ok
+                                    ? `Copied Gmail Script for ${effectiveSenders.join(', ')}. Now paste over everything in script.google.com → Save → Run.`
+                                    : 'Click "Show Script" below and copy it manually.'
                                 )
                               }}
                             >
                               <Copy size={11} />
                               {copiedLabel === 'script' ? 'Copied Script!' : 'Copy Gmail Script'}
-                            </button>
-                            <button
-                              type="button"
-                              className="mini-ctrl-btn"
-                              onClick={() => copyHelperText('url', webhookUrl)}
-                            >
-                              <Copy size={11} />
-                              {copiedLabel === 'url' ? 'Copied Link!' : 'Copy Webhook Link'}
                             </button>
                             <button
                               type="button"
@@ -1179,65 +1227,144 @@ export function FinancesPage() {
                               <RefreshCw size={11} />
                               {ingestBusy ? 'Checking...' : 'Check Now'}
                             </button>
+                            <button
+                              type="button"
+                              className="mini-ctrl-btn"
+                              onClick={() => setShowScriptPreview((prev) => !prev)}
+                            >
+                              {showScriptPreview ? 'Hide Script' : 'Show Script'}
+                            </button>
                           </>
                         )}
                       </div>
                     </div>
 
+                    {emailSyncMsg && (
+                      <div
+                        style={{
+                          padding: '8px 11px',
+                          borderRadius: '8px',
+                          border: '1px solid rgba(16, 185, 129, 0.3)',
+                          background: 'rgba(16, 185, 129, 0.08)',
+                          fontSize: '12px',
+                          color: 'var(--emerald)',
+                          lineHeight: 1.45,
+                        }}
+                      >
+                        {emailSyncMsg}
+                      </div>
+                    )}
+
+                    {showScriptPreview && ingestToken && watchSenderList.length > 0 && (
+                      <textarea
+                        readOnly
+                        rows={7}
+                        onClick={(e) => (e.target as HTMLTextAreaElement).select()}
+                        value={buildAppsScriptSnippet(watchSenderList, webhookUrl)}
+                        style={{
+                          width: '100%',
+                          padding: '9px 11px',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border-subtle)',
+                          background: 'var(--bg-input)',
+                          fontFamily: 'var(--font-mono)',
+                          fontSize: '11px',
+                          lineHeight: 1.4,
+                        }}
+                      />
+                    )}
+
                     {pendingInboxEmails.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--accent-bright)' }}>
-                          PENDING FROM GMAIL ({pendingInboxEmails.length})
+                          NEEDS REVIEW / BALANCE ({pendingInboxEmails.length})
                         </div>
-                        {pendingInboxEmails.map((ev) => (
-                          <div
-                            key={ev.id}
-                            className="os-subcard"
-                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}
-                          >
-                            <div>
-                              <div style={{ fontSize: '13px', fontWeight: 550 }}>
-                                {ev.billName} · {ev.amount !== null ? formatUsdExact(ev.amount) : 'See email'}
+                        {pendingInboxEmails.map((ev) => {
+                          const needsManualAmount = ev.amount === null || ev.amount <= 0
+                          const draftVal = pendingAmountDrafts[ev.id] ?? ''
+                          return (
+                            <div
+                              key={ev.id}
+                              className="os-subcard"
+                              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}
+                            >
+                              <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+                                <div style={{ fontSize: '13px', fontWeight: 550 }}>
+                                  {ev.billName} · {ev.amount !== null ? formatUsdExact(ev.amount) : 'No dollar figure inside email'}
+                                </div>
+                                <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                  {ev.subject || ev.sender}
+                                  {ev.pastDueAmount ? ` · Past Due ${formatUsdExact(ev.pastDueAmount)}` : ''}
+                                  {ev.dueDate ? ` · Due ${formatShortDueDate(ev.dueDate)}` : ''}
+                                </div>
                               </div>
-                              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
-                                {ev.subject || ev.sender}
-                                {ev.pastDueAmount ? ` · Past Due ${formatUsdExact(ev.pastDueAmount)}` : ''}
-                                {ev.dueDate ? ` · Due ${formatShortDueDate(ev.dueDate)}` : ''}
+                              <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                {needsManualAmount && (
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    placeholder="$ Amount"
+                                    aria-label={`Enter bill amount for ${ev.billName}`}
+                                    value={draftVal}
+                                    onChange={(e) =>
+                                      setPendingAmountDrafts((prev) => ({ ...prev, [ev.id]: e.target.value }))
+                                    }
+                                    style={{
+                                      width: '92px',
+                                      height: '30px',
+                                      padding: '0 8px',
+                                      borderRadius: '7px',
+                                      border: '1px solid var(--border-subtle)',
+                                      background: 'var(--bg-input)',
+                                      fontSize: '12px',
+                                    }}
+                                  />
+                                )}
+                                <button
+                                  type="button"
+                                  className="os-btn os-btn-primary"
+                                  style={{ height: '30px', padding: '0 11px' }}
+                                  onClick={async () => {
+                                    const enteredAmount = draftVal ? Number(draftVal) : null
+                                    const resolvedAmount =
+                                      ev.amount !== null && ev.amount > 0
+                                        ? ev.amount
+                                        : enteredAmount && !Number.isNaN(enteredAmount) && enteredAmount > 0
+                                          ? enteredAmount
+                                          : null
+                                    if (resolvedAmount === null) {
+                                      setEmailSyncMsg('Enter the bill dollar amount before clicking Apply.')
+                                      return
+                                    }
+                                    applyParsedBillToTracker({ ...ev, amount: resolvedAmount })
+                                    const client = getSupabaseClient()
+                                    if (client) {
+                                      await markBillInboxEventStatus(client, ev.id, 'applied')
+                                      setPendingInboxEmails((prev) => prev.filter((p) => p.id !== ev.id))
+                                    }
+                                  }}
+                                >
+                                  Apply
+                                </button>
+                                <button
+                                  type="button"
+                                  className="os-btn os-btn-ghost"
+                                  style={{ height: '30px', padding: '0 9px' }}
+                                  onClick={async () => {
+                                    const client = getSupabaseClient()
+                                    if (client) {
+                                      await markBillInboxEventStatus(client, ev.id, 'dismissed')
+                                      setPendingInboxEmails((prev) => prev.filter((p) => p.id !== ev.id))
+                                    }
+                                  }}
+                                >
+                                  Dismiss
+                                </button>
                               </div>
                             </div>
-                            <div style={{ display: 'flex', gap: '6px' }}>
-                              <button
-                                type="button"
-                                className="os-btn os-btn-primary"
-                                style={{ height: '30px', padding: '0 11px' }}
-                                onClick={async () => {
-                                  applyParsedBillToTracker(ev)
-                                  const client = getSupabaseClient()
-                                  if (client) {
-                                    await markBillInboxEventStatus(client, ev.id, 'applied')
-                                    setPendingInboxEmails((prev) => prev.filter((p) => p.id !== ev.id))
-                                  }
-                                }}
-                              >
-                                Apply
-                              </button>
-                              <button
-                                type="button"
-                                className="os-btn os-btn-ghost"
-                                style={{ height: '30px', padding: '0 9px' }}
-                                onClick={async () => {
-                                  const client = getSupabaseClient()
-                                  if (client) {
-                                    await markBillInboxEventStatus(client, ev.id, 'dismissed')
-                                    setPendingInboxEmails((prev) => prev.filter((p) => p.id !== ev.id))
-                                  }
-                                }}
-                              >
-                                Dismiss
-                              </button>
-                            </div>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     )}
 
@@ -1254,7 +1381,7 @@ export function FinancesPage() {
                           >
                             <div style={{ minWidth: 0, flex: '1 1 200px' }}>
                               <div style={{ fontSize: '12.5px', fontWeight: 550 }}>
-                                {ev.billName} · {ev.amount !== null ? formatUsdExact(ev.amount) : 'See email'}
+                                {ev.billName} · {ev.amount !== null ? formatUsdExact(ev.amount) : 'No dollar figure'}
                               </div>
                               <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                                 {ev.subject || ev.sender}
@@ -1275,14 +1402,14 @@ export function FinancesPage() {
                     )}
 
                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                      <strong>How it works:</strong> Type a company email or domain above and click <strong>Save</strong> (use the domain like <code>pse.com</code> to catch all emails from that company). Then click <strong>Copy Gmail Script</strong>, paste it into <code>script.google.com</code> → <strong>Save</strong> → <strong>Run</strong> to pull the last 90 days of bills oldest-to-newest and keep Finances updated automatically.
+                      <strong>Quick setup:</strong> Type a company domain like <code>pse.com</code> → click <strong>Save</strong> → click <strong>Copy Gmail Script</strong> → paste over everything in <code>script.google.com</code> → <strong>Save</strong> → <strong>Run</strong> once.
                     </div>
                   </>
                 )}
               </div>
             )}
 
-            {emailSyncMsg && (
+            {emailSyncTab === 'paste' && emailSyncMsg && (
               <div style={{ fontSize: '12px', color: 'var(--emerald)' }}>{emailSyncMsg}</div>
             )}
           </div>

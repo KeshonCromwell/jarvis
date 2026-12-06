@@ -604,23 +604,27 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
 
       if (matchedIndex !== -1) {
         const existing = prev.bills[matchedIndex]
+        const resolvedAmount =
+          data.amount !== null && data.amount !== undefined
+            ? normalizedAmount
+            : existing.monthlyAmounts?.[targetKey] ?? existing.amount
         const alreadyPaid = existing.paidAmounts?.[targetKey] ?? 0
         const nextPaidFlag =
           existing.paidMonths && targetKey in existing.paidMonths
-            ? alreadyPaid >= normalizedAmount && normalizedAmount > 0
+            ? alreadyPaid >= resolvedAmount && resolvedAmount > 0
             : Boolean(existing.autopay)
 
         const updatedBill: BillItem = {
           ...existing,
           isVariableAmount: true,
-          amount: targetKey >= currentMonthKey ? normalizedAmount : existing.amount,
+          amount: targetKey >= currentMonthKey ? resolvedAmount : existing.amount,
           dueDate: dueIso,
-          pastDueAmount: data.pastDueAmount ?? undefined,
-          minimumDue: data.minimumDue ?? undefined,
+          pastDueAmount: data.pastDueAmount ?? existing.pastDueAmount ?? undefined,
+          minimumDue: data.minimumDue ?? existing.minimumDue ?? undefined,
           emailSenderFilter: existing.emailSenderFilter || cleanSenderEmail || senderRaw || undefined,
           monthlyAmounts: {
             ...(existing.monthlyAmounts ?? {}),
-            [targetKey]: normalizedAmount,
+            [targetKey]: resolvedAmount,
           },
           paidMonths: {
             ...(existing.paidMonths ?? {}),

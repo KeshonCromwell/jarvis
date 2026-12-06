@@ -50,6 +50,7 @@ function stripHtml(html: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
     .replace(/&nbsp;|&#160;/gi, ' ')
     .replace(/&#36;|&#x24;|&dollar;/gi, '$')
     .replace(/&amp;/gi, '&')
@@ -228,12 +229,24 @@ export async function POST(request: Request): Promise<Response> {
       parsed = parseIncomingBillEmail(sender, subject, [plainBody, htmlBody].filter(Boolean).join('\n'))
     }
 
-    // Ignore non-bill company notices (e.g., storm alerts or newsletters with no dollar balance)
-    if (parsed.amount === null && parsed.pastDueAmount === null && parsed.minimumDue === null) {
+    // Skip pure outage/storm/newsletter alerts that have zero dollar figures,
+    // while still delivering billing/statement notices (even if the amount is behind a portal login or PDF)
+    const combinedLower = `${subject}\n${plainBody}\n${htmlBody}`.toLowerCase()
+    const isNonBillAlert =
+      /\b(storm|outage|power\s*(?:is\s*)?out|restor(?:ed|ation)|weather\s*alert|planned\s*(?:work|maintenance)|survey|newsletter)\b/i.test(
+        combinedLower
+      ) && !/\b(bill\s*(?:is\s*)?ready|statement\s*(?:is\s*)?(?:ready|available)|ebill|amount\s*due|payment\s*due)\b/i.test(combinedLower)
+
+    if (
+      parsed.amount === null &&
+      parsed.pastDueAmount === null &&
+      parsed.minimumDue === null &&
+      isNonBillAlert
+    ) {
       return Response.json({
         ok: true,
         skipped: true,
-        reason: 'No dollar balance detected (outage/storm/general notice skipped)',
+        reason: 'Non-bill storm/outage notice skipped',
       })
     }
 
