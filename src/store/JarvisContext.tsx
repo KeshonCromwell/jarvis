@@ -75,8 +75,15 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
   }, [state])
 
   const applyRemoteRow = useCallback((row: CloudStateRow) => {
-    if (lastCloudUpdatedAtRef.current && row.updatedAt === lastCloudUpdatedAtRef.current) {
-      return
+    if (lastCloudUpdatedAtRef.current) {
+      const remoteMs = Date.parse(row.updatedAt)
+      const localMs = Date.parse(lastCloudUpdatedAtRef.current)
+      if (
+        row.updatedAt === lastCloudUpdatedAtRef.current ||
+        (!Number.isNaN(remoteMs) && !Number.isNaN(localMs) && remoteMs <= localMs)
+      ) {
+        return
+      }
     }
     lastCloudUpdatedAtRef.current = row.updatedAt
     skipNextPushRef.current = true
@@ -211,10 +218,15 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     const activeUserId = cloudSync.userId
     function handleResume() {
       if (document.visibilityState !== 'visible') return
+      if (serializeSyncContent(stateRef.current) !== lastPushedSnapshotRef.current) {
+        return
+      }
       const client = getSupabaseClient()
       if (!client) return
       void fetchCloudStateRow(client, activeUserId).then(({ row }) => {
-        if (row) applyRemoteRow(row)
+        if (row && serializeSyncContent(stateRef.current) === lastPushedSnapshotRef.current) {
+          applyRemoteRow(row)
+        }
       })
     }
     document.addEventListener('visibilitychange', handleResume)
@@ -531,7 +543,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         ...(bill.monthlyAmounts ?? {}),
         [currentMonthKey]: Math.max(0, bill.amount),
       },
-      id: `bill-${Date.now()}`,
+      id: `bill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       paidThisCycle: autoPaid,
       paidMonths: initialMonths,
       paidAmounts: autoPaid ? { [currentMonthKey]: Math.max(0, bill.amount) } : {},
@@ -540,6 +552,112 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
       ...prev,
       bills: [...prev.bills, newBill],
     }))
+  }
+
+  function upsertBillFromEmail(data: {
+    billName: string
+    category: string
+    sender?: string
+    amount: number | null
+    pastDueAmount: number | null
+    minimumDue: number | null
+    dueDate: string | null
+    preferredBillId?: string
+  }) {
+    const cleanName = data.billName.trim() || 'Utility Bill'
+    const normalizedAmount = Math.max(0, data.amount ?? 0)
+    const dueIso = data.dueDate || getTodayIso()
+    const targetKey = dueIso.slice(0, 7)
+    const currentMonthKey = getCurrentMonthKey()
+    const senderRaw = (data.sender ?? '').trim()
+    const senderEmailMatch = senderRaw.match(/<([^>]+@[^>]+)>/)
+    const cleanSenderEmail = (senderEmailMatch ? senderEmailMatch[1] : senderRaw).toLowerCase()
+
+    setState((prev) => {
+      const matchedIndex = prev.bills.findIndex((b) => {
+        if (data.preferredBillId && data.preferredBillId !== 'auto' && data.preferredBillId !== 'new') {
+          return b.id === data.preferredBillId
+        }
+        if (data.preferredBillId === 'new') return false
+
+        if (b.emailSenderFilter && senderRaw) {
+          const filterLower = b.emailSenderFilter.toLowerCase().trim()
+          if (
+            senderRaw.toLowerCase().includes(filterLower) ||
+            cleanSenderEmail.includes(filterLower)
+          ) {
+            return true
+          }
+        }
+        const billNameLower = b.name.toLowerCase().trim()
+        const incomingLower = cleanName.toLowerCase()
+        if (billNameLower === incomingLower) return true
+        if (
+          billNameLower.length >= 4 &&
+          incomingLower.length >= 4 &&
+          (billNameLower.includes(incomingLower) || incomingLower.includes(billNameLower))
+        ) {
+          return true
+        }
+        return false
+      })
+
+      if (matchedIndex !== -1) {
+        const existing = prev.bills[matchedIndex]
+        const alreadyPaid = existing.paidAmounts?.[targetKey] ?? 0
+        const nextPaidFlag =
+          existing.paidMonths && targetKey in existing.paidMonths
+            ? alreadyPaid >= normalizedAmount && normalizedAmount > 0
+            : Boolean(existing.autopay)
+
+        const updatedBill: BillItem = {
+          ...existing,
+          isVariableAmount: true,
+          amount: targetKey >= currentMonthKey ? normalizedAmount : existing.amount,
+          dueDate: dueIso,
+          pastDueAmount: data.pastDueAmount ?? undefined,
+          minimumDue: data.minimumDue ?? undefined,
+          emailSenderFilter: existing.emailSenderFilter || cleanSenderEmail || senderRaw || undefined,
+          monthlyAmounts: {
+            ...(existing.monthlyAmounts ?? {}),
+            [targetKey]: normalizedAmount,
+          },
+          paidMonths: {
+            ...(existing.paidMonths ?? {}),
+            [targetKey]: nextPaidFlag,
+          },
+        }
+        return {
+          ...prev,
+          bills: prev.bills.map((b, idx) => (idx === matchedIndex ? updatedBill : b)),
+        }
+      }
+
+      const newBill: BillItem = {
+        id: `bill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        category: data.category || 'Utility',
+        amount: normalizedAmount,
+        pastDueAmount: data.pastDueAmount ?? undefined,
+        minimumDue: data.minimumDue ?? undefined,
+        dueDate: dueIso,
+        frequency: 'Monthly',
+        isRecurring: true,
+        isVariableAmount: true,
+        emailSenderFilter: cleanSenderEmail || senderRaw || undefined,
+        autopay: false,
+        paidThisCycle: false,
+        monthlyAmounts: {
+          [targetKey]: normalizedAmount,
+        },
+        paidMonths: {},
+        paidAmounts: {},
+      }
+      return {
+        ...prev,
+        bills: [...prev.bills, newBill],
+      }
+    })
   }
 
   function updateBill(billId: string, patch: Partial<Omit<BillItem, 'id'>>) {
@@ -1436,6 +1554,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         updateTransaction,
         deleteTransaction,
         addBill,
+        upsertBillFromEmail,
         updateBill,
         setBillAmountForMonth,
         logBillPayment,

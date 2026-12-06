@@ -46,6 +46,16 @@ export interface JarvisContextValue {
   ) => void
   deleteTransaction: (txId: string) => void
   addBill: (bill: Omit<BillItem, 'id' | 'paidThisCycle'>) => void
+  upsertBillFromEmail: (data: {
+    billName: string
+    category: string
+    sender?: string
+    amount: number | null
+    pastDueAmount: number | null
+    minimumDue: number | null
+    dueDate: string | null
+    preferredBillId?: string
+  }) => void
   updateBill: (billId: string, patch: Partial<Omit<BillItem, 'id'>>) => void
   setBillAmountForMonth: (billId: string, monthKey: string, amount: number) => void
   logBillPayment: (billId: string, paymentAmount: number, monthKey?: string) => void

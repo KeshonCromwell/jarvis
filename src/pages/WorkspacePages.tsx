@@ -58,6 +58,7 @@ import {
   fetchPendingBillEmails,
   getSupabaseClient,
   markBillInboxEventStatus,
+  subscribeToBillInboxEvents,
   type BillInboxEvent,
 } from '../utils/supabaseSync'
 
@@ -120,6 +121,7 @@ export function FinancesPage() {
     updateTransaction,
     deleteTransaction,
     addBill,
+    upsertBillFromEmail,
     updateBill,
     setBillAmountForMonth,
     logBillPayment,
@@ -157,6 +159,7 @@ export function FinancesPage() {
   const [ingestBusy, setIngestBusy] = useState(false)
   const [pendingInboxEmails, setPendingInboxEmails] = useState<BillInboxEvent[]>([])
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
+  const [watchSenderDraft, setWatchSenderDraft] = useState('')
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
   const [txDirection, setTxDirection] = useState<'out' | 'in'>('out')
@@ -304,164 +307,50 @@ export function FinancesPage() {
     ? parseBillEmail({ body: rawBillEmailText })
     : null
 
-  const autoApplyBills = state.settings.billAutoApply !== false
-  const watchSenderList = (state.settings.billWatchSenders ?? '')
-    .split(/[\n,;]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-
-  async function refreshGmailSyncState(generateIfMissing = false) {
-    const client = getSupabaseClient()
-    if (!client || !cloudSync.userId) return
-    setIngestBusy(true)
-    try {
-      if (generateIfMissing || !ingestToken) {
-        const keyRes = await ensureBillIngestToken(client, cloudSync.userId)
-        if (keyRes.token) setIngestToken(keyRes.token)
-        else if (keyRes.error) setEmailSyncMsg(keyRes.error)
+  function parseWatchSenders(raw: string): string[] {
+    const seen = new Set<string>()
+    const result: string[] = []
+    for (const part of raw.split(/[\n,;]+/)) {
+      let cleaned = part.trim()
+      if (!cleaned) continue
+      const angleMatch = cleaned.match(/<([^>]+@[^>]+)>/)
+      if (angleMatch) cleaned = angleMatch[1].trim()
+      cleaned = cleaned.replace(/^@+/, '').trim()
+      if (!cleaned) continue
+      const key = cleaned.toLowerCase()
+      if (!seen.has(key)) {
+        seen.add(key)
+        result.push(cleaned)
       }
-      const inboxRes = await fetchPendingBillEmails(client, cloudSync.userId)
-      if (!inboxRes.error) {
-        if (autoApplyBills && inboxRes.events.length > 0) {
-          let appliedCount = 0
-          for (const ev of inboxRes.events) {
-            applyParsedBillToTracker(ev)
-            await markBillInboxEventStatus(client, ev.id, 'applied')
-            appliedCount++
-          }
-          setPendingInboxEmails([])
-          if (appliedCount > 0) {
-            setEmailSyncMsg(
-              `Synced ${appliedCount} incoming bill ${appliedCount === 1 ? 'update' : 'updates'} automatically from Gmail.`
-            )
-          }
-        } else {
-          setPendingInboxEmails(inboxRes.events)
-        }
-      }
-    } finally {
-      setIngestBusy(false)
     }
+    return result
   }
 
-  useEffect(() => {
-    const uid = cloudSync.userId
-    const client = getSupabaseClient()
-    if (!uid || !client) return
-    let active = true
-    void (async () => {
-      const keyRes = await ensureBillIngestToken(client, uid)
-      if (!active) return
-      if (keyRes.token) setIngestToken(keyRes.token)
-
-      const inboxRes = await fetchPendingBillEmails(client, uid)
-      if (!active || inboxRes.error) return
-      if (autoApplyBills && inboxRes.events.length > 0) {
-        for (const ev of inboxRes.events) {
-          applyParsedBillToTracker(ev)
-          await markBillInboxEventStatus(client, ev.id, 'applied')
-        }
-        setPendingInboxEmails([])
-        setEmailSyncMsg(
-          `Synced ${inboxRes.events.length} incoming bill ${
-            inboxRes.events.length === 1 ? 'update' : 'updates'
-          } automatically from Gmail.`
-        )
-      } else {
-        setPendingInboxEmails(inboxRes.events)
-      }
-    })()
-    return () => {
-      active = false
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cloudSync.userId])
-
-  function applyParsedBillToTracker(data: {
-    billName: string
-    category: string
-    sender?: string
-    amount: number | null
-    pastDueAmount: number | null
-    minimumDue: number | null
-    dueDate: string | null
-    preferredBillId?: string
-  }) {
-    const cleanName = data.billName.trim() || 'Utility Bill'
-    const normalizedAmount = data.amount ?? 0
-    const dueIso = data.dueDate || getLocalTodayIso()
-    const targetKey = dueIso.slice(0, 7)
-
-    const matchedBill =
-      data.preferredBillId && data.preferredBillId !== 'auto' && data.preferredBillId !== 'new'
-        ? state.bills.find((b) => b.id === data.preferredBillId)
-        : data.preferredBillId === 'new'
-          ? undefined
-          : state.bills.find((b) => {
-              if (b.emailSenderFilter && data.sender) {
-                if (data.sender.toLowerCase().includes(b.emailSenderFilter.toLowerCase())) return true
-              }
-              return b.name.toLowerCase() === cleanName.toLowerCase()
-            })
-
-    if (matchedBill) {
-      setBillAmountForMonth(matchedBill.id, targetKey, normalizedAmount)
-      updateBill(matchedBill.id, {
-        isVariableAmount: true,
-        dueDate: dueIso,
-        pastDueAmount: data.pastDueAmount ?? undefined,
-        minimumDue: data.minimumDue ?? undefined,
-        emailSenderFilter: matchedBill.emailSenderFilter || data.sender || undefined,
-      })
-      setEmailSyncMsg(
-        `Updated "${matchedBill.name}" to ${formatUsdExact(normalizedAmount)} (${formatShortDueDate(dueIso)}).`
-      )
-      return
-    }
-
-    addBill({
-      name: cleanName,
-      category: data.category || 'Utility',
-      amount: normalizedAmount,
-      pastDueAmount: data.pastDueAmount ?? undefined,
-      minimumDue: data.minimumDue ?? undefined,
-      dueDate: dueIso,
-      frequency: 'Monthly',
-      isRecurring: true,
-      isVariableAmount: true,
-      emailSenderFilter: data.sender || undefined,
-      autopay: false,
-    })
-    setEmailSyncMsg(
-      `Created "${cleanName}" (${formatUsdExact(normalizedAmount)}) as a variable monthly bill.`
-    )
+  function formatGmailFromClause(sender: string): string {
+    return /\s/.test(sender) ? `from:"${sender.replace(/"/g, '')}"` : `from:${sender}`
   }
 
-  function copyHelperText(label: string, value: string) {
-    navigator.clipboard?.writeText(value).catch(() => {})
-    setCopiedLabel(label)
-    window.setTimeout(() => setCopiedLabel(null), 2200)
+  function buildAppsScriptSnippet(senders: string[], targetWebhookUrl: string): string {
+    const query =
+      senders.length > 0
+        ? `(${senders.map(formatGmailFromClause).join(' OR ')}) newer_than:35d`
+        : ''
+    return `function syncJarvisBills() {
+  var webhookUrl = '${targetWebhookUrl}';
+  var query = '${query.replace(/'/g, "\\'")}';
+  if (!query) {
+    Logger.log('No company emails configured yet.');
+    return;
   }
-
-  const webhookOrigin =
-    typeof window !== 'undefined' ? window.location.origin : 'https://jarvis-eight-tau-74.vercel.app'
-  const webhookUrl = ingestToken
-    ? `${webhookOrigin}/api/inbound-bill?token=${ingestToken}`
-    : `${webhookOrigin}/api/inbound-bill?token=YOUR_TOKEN`
-
-  const gmailSearchQuery =
-    watchSenderList.length > 0
-      ? `(${watchSenderList.map((s) => `from:${s}`).join(' OR ')}) newer_than:7d`
-      : 'label:JARVIS-Bills newer_than:7d'
-
-  const appsScriptSnippet = `function syncJarvisBills() {
-  var webhookUrl = '${webhookUrl}';
   var props = PropertiesService.getScriptProperties();
-  var threads = GmailApp.search('${gmailSearchQuery.replace(/'/g, "\\'")}', 0, 20);
+  var cutoff = new Date(Date.now() - 35 * 24 * 60 * 60 * 1000);
+  var threads = GmailApp.search(query, 0, 25);
+  var syncedCount = 0;
   for (var i = 0; i < threads.length; i++) {
     var msgs = threads[i].getMessages();
     for (var j = 0; j < msgs.length; j++) {
       var m = msgs[j];
+      if (m.getDate() < cutoff) continue;
       var msgKey = 'sent_' + m.getId();
       if (props.getProperty(msgKey)) continue;
       var res = UrlFetchApp.fetch(webhookUrl, {
@@ -478,12 +367,178 @@ export function FinancesPage() {
       var code = res.getResponseCode();
       if (code >= 200 && code < 300) {
         props.setProperty(msgKey, '1');
+        syncedCount++;
       } else {
         throw new Error('HTTP ' + code + ': ' + res.getContentText());
       }
     }
   }
+  Logger.log('Checked ' + threads.length + ' thread(s), processed ' + syncedCount + ' new email(s).');
 }`
+  }
+
+  const autoApplyBills = state.settings.billAutoApply !== false
+  const watchSenderList = parseWatchSenders(state.settings.billWatchSenders ?? '')
+
+  function saveWatchSenders(extraRaw?: string): string[] {
+    const combinedRaw = [state.settings.billWatchSenders ?? '', extraRaw ?? watchSenderDraft]
+      .filter((s) => s.trim().length > 0)
+      .join(', ')
+    const nextList = parseWatchSenders(combinedRaw)
+    updateSettings({ billWatchSenders: nextList.join(', ') })
+    setWatchSenderDraft('')
+    if (nextList.length > 0) {
+      setEmailSyncMsg(
+        `Saved ${nextList.length === 1 ? 'company' : `${nextList.length} companies`} (${nextList.join(', ')}). Click "Copy Gmail Script" and paste into script.google.com → Save → Run.`
+      )
+    } else {
+      setEmailSyncMsg('Type a company email or domain first (example: duke-energy.com).')
+    }
+    return nextList
+  }
+
+  function removeWatchSender(senderToRemove: string) {
+    const nextList = watchSenderList.filter(
+      (s) => s.toLowerCase() !== senderToRemove.toLowerCase()
+    )
+    updateSettings({ billWatchSenders: nextList.join(', ') })
+    setEmailSyncMsg(
+      nextList.length > 0
+        ? `Removed "${senderToRemove}". Click "Copy Gmail Script" to update your Google script.`
+        : `Removed "${senderToRemove}". Add a company email or domain above when ready.`
+    )
+  }
+
+  async function refreshGmailSyncState(generateIfMissing = false) {
+    const client = getSupabaseClient()
+    if (!client || !cloudSync.userId) return
+    setIngestBusy(true)
+    try {
+      if (generateIfMissing || !ingestToken) {
+        const keyRes = await ensureBillIngestToken(client, cloudSync.userId)
+        if (keyRes.token) setIngestToken(keyRes.token)
+        else if (keyRes.error) setEmailSyncMsg(keyRes.error)
+      }
+      const inboxRes = await fetchPendingBillEmails(client, cloudSync.userId)
+      if (!inboxRes.error) {
+        const chronologicalEvents = [...inboxRes.events].sort((a, b) =>
+          a.receivedAt.localeCompare(b.receivedAt)
+        )
+        if (autoApplyBills && chronologicalEvents.length > 0) {
+          let appliedCount = 0
+          for (const ev of chronologicalEvents) {
+            upsertBillFromEmail(ev)
+            await markBillInboxEventStatus(client, ev.id, 'applied')
+            appliedCount++
+          }
+          setPendingInboxEmails([])
+          if (appliedCount > 0) {
+            setEmailSyncMsg(
+              `Synced ${appliedCount} incoming bill ${appliedCount === 1 ? 'update' : 'updates'} automatically from Gmail.`
+            )
+          }
+        } else {
+          setPendingInboxEmails(inboxRes.events)
+          if (inboxRes.events.length === 0 && !generateIfMissing && watchSenderList.length > 0) {
+            setEmailSyncMsg('Inbox checked — all synced bills are up to date.')
+          }
+        }
+      } else {
+        setEmailSyncMsg(inboxRes.error)
+      }
+    } finally {
+      setIngestBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    const uid = cloudSync.userId
+    const client = getSupabaseClient()
+    if (!uid || !client) return
+    let active = true
+    void (async () => {
+      const keyRes = await ensureBillIngestToken(client, uid)
+      if (!active) return
+      if (keyRes.token) setIngestToken(keyRes.token)
+    })()
+
+    const unsubscribeInbox = subscribeToBillInboxEvents(client, uid, () => {
+      if (active) void refreshGmailSyncState(false)
+    })
+    return () => {
+      active = false
+      unsubscribeInbox()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudSync.userId])
+
+  useEffect(() => {
+    const uid = cloudSync.userId
+    const client = getSupabaseClient()
+    if (!uid || !client) return
+    if (cloudSync.status === 'connecting') return
+    let active = true
+    void (async () => {
+      const inboxRes = await fetchPendingBillEmails(client, uid)
+      if (!active || inboxRes.error) return
+      const chronologicalEvents = [...inboxRes.events].sort((a, b) =>
+        a.receivedAt.localeCompare(b.receivedAt)
+      )
+      if (autoApplyBills && chronologicalEvents.length > 0) {
+        for (const ev of chronologicalEvents) {
+          upsertBillFromEmail(ev)
+          await markBillInboxEventStatus(client, ev.id, 'applied')
+        }
+        setPendingInboxEmails([])
+        setEmailSyncMsg(
+          `Synced ${chronologicalEvents.length} incoming bill ${
+            chronologicalEvents.length === 1 ? 'update' : 'updates'
+          } automatically from Gmail.`
+        )
+      } else {
+        setPendingInboxEmails(inboxRes.events)
+      }
+    })()
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudSync.userId, cloudSync.status, autoApplyBills])
+
+  function applyParsedBillToTracker(data: {
+    billName: string
+    category: string
+    sender?: string
+    amount: number | null
+    pastDueAmount: number | null
+    minimumDue: number | null
+    dueDate: string | null
+    preferredBillId?: string
+  }) {
+    const cleanName = data.billName.trim() || 'Utility Bill'
+    const normalizedAmount = data.amount ?? 0
+    const dueIso = data.dueDate || getLocalTodayIso()
+    upsertBillFromEmail(data)
+    setEmailSyncMsg(
+      `Applied "${cleanName}" (${formatUsdExact(normalizedAmount)}, due ${formatShortDueDate(dueIso)}) to Bills.`
+    )
+  }
+
+  function copyHelperText(label: string, value: string) {
+    navigator.clipboard?.writeText(value).catch(() => {})
+    setCopiedLabel(label)
+    window.setTimeout(() => setCopiedLabel(null), 2200)
+  }
+
+  const webhookOrigin =
+    typeof window !== 'undefined' &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1'
+      ? window.location.origin
+      : 'https://jarvis-eight-tau-74.vercel.app'
+  const webhookUrl = ingestToken
+    ? `${webhookOrigin}/api/inbound-bill?token=${ingestToken}`
+    : `${webhookOrigin}/api/inbound-bill?token=YOUR_TOKEN`
 
   function handleAddTransaction(e: React.FormEvent) {
     e.preventDefault()
@@ -918,17 +973,77 @@ export function FinancesPage() {
                   </div>
                 ) : (
                   <>
-                    <div className="field-group">
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        saveWatchSenders()
+                      }}
+                      className="field-group"
+                    >
                       <label htmlFor="bill-watch-senders">
                         Company Emails or Domains to Watch (no Gmail filter needed)
                       </label>
-                      <input
-                        id="bill-watch-senders"
-                        value={state.settings.billWatchSenders ?? ''}
-                        onChange={(e) => updateSettings({ billWatchSenders: e.target.value })}
-                        placeholder="e.g. billing@electric.com, water.city.gov, duke-energy.com"
-                      />
-                    </div>
+                      <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                        <input
+                          id="bill-watch-senders"
+                          value={watchSenderDraft}
+                          onChange={(e) => setWatchSenderDraft(e.target.value)}
+                          placeholder="Type email or domain (e.g. billing@electric.com, duke-energy.com)"
+                          style={{ flex: 1, minWidth: 0 }}
+                        />
+                        <button
+                          type="submit"
+                          className="os-btn os-btn-primary"
+                          style={{ height: '38px', padding: '0 14px', flexShrink: 0 }}
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </form>
+
+                    {watchSenderList.length > 0 && (
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                          Watching ({watchSenderList.length}):
+                        </span>
+                        {watchSenderList.map((senderItem) => (
+                          <span
+                            key={senderItem}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              padding: '4px 8px',
+                              borderRadius: '999px',
+                              background: 'rgba(16, 185, 129, 0.12)',
+                              border: '1px solid rgba(16, 185, 129, 0.35)',
+                              color: 'var(--emerald)',
+                              fontSize: '11.5px',
+                              fontWeight: 550,
+                            }}
+                          >
+                            {senderItem}
+                            <button
+                              type="button"
+                              aria-label={`Remove ${senderItem}`}
+                              onClick={() => removeWatchSender(senderItem)}
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                background: 'transparent',
+                                border: 'none',
+                                color: 'inherit',
+                                cursor: 'pointer',
+                                padding: 0,
+                              }}
+                            >
+                              <X size={12} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
 
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
                       <label
@@ -963,8 +1078,24 @@ export function FinancesPage() {
                           <>
                             <button
                               type="button"
-                              className="mini-ctrl-btn"
-                              onClick={() => copyHelperText('script', appsScriptSnippet)}
+                              className="os-btn os-btn-primary"
+                              style={{ height: '30px', padding: '0 11px', fontSize: '12px' }}
+                              onClick={() => {
+                                const effectiveSenders = watchSenderDraft.trim()
+                                  ? saveWatchSenders(watchSenderDraft)
+                                  : watchSenderList
+                                if (effectiveSenders.length === 0) {
+                                  setEmailSyncMsg(
+                                    'Add and Save at least one company email or domain above before copying the script.'
+                                  )
+                                  return
+                                }
+                                const snippet = buildAppsScriptSnippet(effectiveSenders, webhookUrl)
+                                copyHelperText('script', snippet)
+                                setEmailSyncMsg(
+                                  `Copied Gmail Script for: ${effectiveSenders.join(', ')}. Now paste it in script.google.com → Save → Run.`
+                                )
+                              }}
                             >
                               <Copy size={11} />
                               {copiedLabel === 'script' ? 'Copied Script!' : 'Copy Gmail Script'}
@@ -1049,7 +1180,7 @@ export function FinancesPage() {
                     )}
 
                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                      <strong>How it works:</strong> Type your utility company emails/domains above (no Gmail filters or unread marking needed — notices without a dollar balance like storm alerts are skipped automatically). Click <strong>Copy Gmail Script</strong>, paste into <code>script.google.com</code> → <strong>Save</strong> → <strong>Run</strong>. Your existing 5-minute trigger keeps Finances updated automatically.
+                      <strong>How it works:</strong> Type a company email or domain above and click <strong>Save</strong> (notices without a dollar balance like storm alerts are skipped automatically). Then click <strong>Copy Gmail Script</strong>, paste into <code>script.google.com</code> → <strong>Save</strong> → <strong>Run</strong>. Your 5-minute trigger keeps Finances updated automatically.
                     </div>
                   </>
                 )}

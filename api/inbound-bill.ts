@@ -112,7 +112,7 @@ function parseIncomingBillEmail(sender: string, subject: string, body: string): 
 
   const totalMatch =
     fullText.match(
-      /(?:total\s*(?:balance|amount)\s*due|total\s*balance|total\s*due|current\s*balance|amount\s*due|balance\s*due|new\s*balance|total\s*charges)\s*[:-]?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i
+      /(?:total\s*(?:balance|amount|bill|payment)\s*due|total\s*(?:balance|due|bill|payment)|current\s*balance|statement\s*balance|amount\s*(?:due|to\s*pay)|balance\s*due|new\s*balance|total\s*charges)\s*[*:-]*\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i
     ) ?? fullText.match(/\$\s*([\d,]+(?:\.\d{2}))/)
 
   const pastDueMatch = fullText.match(
@@ -208,13 +208,20 @@ export async function POST(request: Request): Promise<Response> {
     )
     const plainBody = String(payload.body ?? payload.text ?? payload.plain ?? payload.TextBody ?? '')
     const htmlBody = payload.html || payload.HtmlBody ? stripHtml(String(payload.html ?? payload.HtmlBody)) : ''
-    const rawBody = plainBody.trim().length >= 20 ? plainBody : [plainBody, htmlBody].filter(Boolean).join('\n')
 
-    if (!subject && !rawBody) {
+    if (!subject && !plainBody && !htmlBody) {
       return Response.json({ ok: false, error: 'Empty email payload' }, { status: 400 })
     }
 
-    const parsed = parseIncomingBillEmail(sender, subject, rawBody)
+    let parsed = parseIncomingBillEmail(sender, subject, plainBody)
+    if (
+      parsed.amount === null &&
+      parsed.pastDueAmount === null &&
+      parsed.minimumDue === null &&
+      htmlBody
+    ) {
+      parsed = parseIncomingBillEmail(sender, subject, [plainBody, htmlBody].filter(Boolean).join('\n'))
+    }
 
     // Ignore non-bill company notices (e.g., storm alerts or newsletters with no dollar balance)
     if (parsed.amount === null && parsed.pastDueAmount === null && parsed.minimumDue === null) {

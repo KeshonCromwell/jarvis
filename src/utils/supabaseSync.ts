@@ -287,3 +287,29 @@ export async function markBillInboxEventStatus(
 
   return error ? { error: error.message } : {}
 }
+
+export function subscribeToBillInboxEvents(
+  client: SupabaseClient,
+  userId: string,
+  onNewEvent: () => void
+): () => void {
+  const channel = client
+    .channel(`bill-inbox-${userId}`)
+    .on(
+      'postgres_changes',
+      {
+        event: 'INSERT',
+        schema: 'public',
+        table: 'bill_inbox_events',
+        filter: `user_id=eq.${userId}`,
+      },
+      () => {
+        onNewEvent()
+      }
+    )
+    .subscribe()
+
+  return () => {
+    void client.removeChannel(channel)
+  }
+}
