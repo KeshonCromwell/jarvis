@@ -159,7 +159,7 @@ export function parseBillEmail(input: {
   // Extract total balance due carefully before generic dollar fallbacks
   const totalMatch =
     fullText.match(
-      /(?:total\s*(?:balance|amount)\s*due|total\s*balance|total\s*due|current\s*balance|amount\s*due|balance\s*due|new\s*balance|total\s*charges)\s*[:-]?\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i
+      /(?:total\s*(?:balance|amount|bill|payment)\s*due|total\s*(?:balance|due|bill|payment)|current\s*(?:balance|bill|charges|amount)|statement\s*balance|account\s*balance|amount\s*(?:due|to\s*pay)|balance\s*due|new\s*(?:balance|bill)|your\s*bill\s*(?:of|is)|bill\s*(?:total|amount)|total\s*charges)\s*[*:-]*\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i
     ) ??
     fullText.match(/\$\s*([\d,]+(?:\.\d{2}))/)
 

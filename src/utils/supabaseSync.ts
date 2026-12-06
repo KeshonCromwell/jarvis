@@ -275,6 +275,44 @@ export async function fetchPendingBillEmails(
   return { events }
 }
 
+export async function fetchRecentBillEmails(
+  client: SupabaseClient,
+  userId: string,
+  limit = 10
+): Promise<{ events: BillInboxEvent[]; error?: string }> {
+  const { data, error } = await client
+    .from('bill_inbox_events')
+    .select('id, sender, subject, bill_name, category, amount, past_due_amount, minimum_due, due_date, snippet, status, received_at')
+    .eq('user_id', userId)
+    .order('received_at', { ascending: false })
+    .limit(limit)
+
+  if (error) {
+    return { events: [], error: error.message }
+  }
+
+  const events: BillInboxEvent[] = (data ?? []).map((row) => ({
+    id: String(row.id),
+    sender: String(row.sender ?? ''),
+    subject: String(row.subject ?? ''),
+    billName: String(row.bill_name ?? 'Utility Bill'),
+    category: String(row.category ?? 'Utility'),
+    amount: row.amount !== null && row.amount !== undefined ? Number(row.amount) : null,
+    pastDueAmount:
+      row.past_due_amount !== null && row.past_due_amount !== undefined
+        ? Number(row.past_due_amount)
+        : null,
+    minimumDue:
+      row.minimum_due !== null && row.minimum_due !== undefined ? Number(row.minimum_due) : null,
+    dueDate: row.due_date ? String(row.due_date) : null,
+    snippet: String(row.snippet ?? ''),
+    status: (row.status as BillInboxEvent['status']) ?? 'pending',
+    receivedAt: String(row.received_at ?? ''),
+  }))
+
+  return { events }
+}
+
 export async function markBillInboxEventStatus(
   client: SupabaseClient,
   eventId: string,

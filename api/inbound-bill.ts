@@ -50,8 +50,13 @@ function stripHtml(html: string): string {
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/&nbsp;/gi, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&#36;|&#x24;|&dollar;/gi, '$')
     .replace(/&amp;/gi, '&')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&rsquo;|&lsquo;/gi, "'")
+    .replace(/&ndash;|&mdash;/gi, '-')
+    .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -112,7 +117,7 @@ function parseIncomingBillEmail(sender: string, subject: string, body: string): 
 
   const totalMatch =
     fullText.match(
-      /(?:total\s*(?:balance|amount|bill|payment)\s*due|total\s*(?:balance|due|bill|payment)|current\s*balance|statement\s*balance|amount\s*(?:due|to\s*pay)|balance\s*due|new\s*balance|total\s*charges)\s*[*:-]*\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i
+      /(?:total\s*(?:balance|amount|bill|payment)\s*due|total\s*(?:balance|due|bill|payment)|current\s*(?:balance|bill|charges|amount)|statement\s*balance|account\s*balance|amount\s*(?:due|to\s*pay)|balance\s*due|new\s*(?:balance|bill)|your\s*bill\s*(?:of|is)|bill\s*(?:total|amount)|total\s*charges)\s*[*:-]*\s*\$?\s*([\d,]+(?:\.\d{1,2})?)/i
     ) ?? fullText.match(/\$\s*([\d,]+(?:\.\d{2}))/)
 
   const pastDueMatch = fullText.match(
