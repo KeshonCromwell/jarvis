@@ -17,7 +17,9 @@ import {
   formatCurrencyExact,
   formatShortDueDate,
   formatTime12h,
-  getEffectiveCycleDueDateLabel,
+  getBillAmountForMonth,
+  getBillCycleStatus,
+  getCurrentMonthKey,
 } from '../../utils/bills'
 
 function getLocalTodayIso(): string {
@@ -59,18 +61,26 @@ export default function UpcomingResponsibilitiesWidget() {
   const [timeOrAmount, setTimeOrAmount] = useState('')
   const [isMajor, setIsMajor] = useState(false)
 
+  const currentMonthKey = getCurrentMonthKey()
   const unifiedEntries: UnifiedEntry[] = [
-    ...state.bills.map((bill) => ({
-      id: bill.id,
-      source: 'bill' as const,
-      title: bill.name,
-      type: 'bill' as const,
-      dateLabel: getEffectiveCycleDueDateLabel(bill),
-      timeOrAmount: formatCurrencyExact(bill.amount),
-      completed: false,
-      linkedSystem: `Finances · ${bill.frequency}`,
-      sortKey: bill.dueDate || '9999-99-99',
-    })),
+    ...state.bills.map((bill) => {
+      const cycle = getBillCycleStatus(bill)
+      const amount = getBillAmountForMonth(bill, currentMonthKey)
+      return {
+        id: bill.id,
+        source: 'bill' as const,
+        title: bill.name,
+        type: 'bill' as const,
+        dateLabel:
+          cycle.paid && cycle.nextDueLabel
+            ? `${cycle.statusLabel} · Next ${cycle.nextDueLabel}`
+            : cycle.statusLabel,
+        timeOrAmount: formatCurrencyExact(amount),
+        completed: cycle.paid,
+        linkedSystem: `Finances · ${bill.frequency}${bill.isVariableAmount ? ' · Variable' : ''}`,
+        sortKey: bill.dueDate || '9999-99-99',
+      }
+    }),
     ...state.responsibilities.map((item) => ({
       id: item.id,
       source: 'responsibility' as const,

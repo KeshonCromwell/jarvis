@@ -47,6 +47,7 @@ export interface JarvisContextValue {
   deleteTransaction: (txId: string) => void
   addBill: (bill: Omit<BillItem, 'id' | 'paidThisCycle'>) => void
   updateBill: (billId: string, patch: Partial<Omit<BillItem, 'id'>>) => void
+  setBillAmountForMonth: (billId: string, monthKey: string, amount: number) => void
   toggleBillPaid: (billId: string) => void
   toggleBillMonthPaid: (billId: string, monthKey: string) => void
   deleteBill: (billId: string) => void

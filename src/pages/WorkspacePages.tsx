@@ -42,7 +42,10 @@ import {
   doesResponsibilityOccurOnCalendarDay,
   formatShortDueDate,
   formatTime12h,
-  getEffectiveCycleDueDateLabel,
+  getBillAmountForMonth,
+  getBillCycleStatus,
+  getCurrentMonthKey,
+  isBillPaidForMonth,
   toIsoDate,
 } from '../utils/bills'
 import { getDateFitnessSnapshot, type DateFitnessSnapshot } from '../utils/fitnessEngine'
@@ -105,6 +108,8 @@ export function FinancesPage() {
     deleteTransaction,
     addBill,
     updateBill,
+    setBillAmountForMonth,
+    toggleBillPaid,
     deleteBill,
   } = useJarvis()
   const [name, setName] = useState('')
@@ -121,6 +126,9 @@ export function FinancesPage() {
   const [billFrequency, setBillFrequency] = useState<BillItem['frequency']>('Monthly')
   const [billRecurring, setBillRecurring] = useState(true)
   const [billAutopay, setBillAutopay] = useState(false)
+  const [billVariableAmount, setBillVariableAmount] = useState(false)
+  const [editingBillId, setEditingBillId] = useState<string | null>(null)
+  const [editBillAmountInput, setEditBillAmountInput] = useState('')
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
   const [txDirection, setTxDirection] = useState<'out' | 'in'>('out')
@@ -240,6 +248,7 @@ export function FinancesPage() {
       dueDate: billDueDate || getLocalTodayIso(),
       frequency: billRecurring ? (billFrequency === 'One-Time' ? 'Monthly' : billFrequency) : 'One-Time',
       isRecurring: billRecurring,
+      isVariableAmount: billVariableAmount,
       autopay: billAutopay,
     })
 
@@ -248,10 +257,15 @@ export function FinancesPage() {
     setCustomBillCategory('')
     setBillRecurring(true)
     setBillAutopay(false)
+    setBillVariableAmount(false)
   }
 
   const nowDate = new Date()
-  const totalBillsAmount = state.bills.reduce((sum, b) => sum + b.amount, 0)
+  const currentMonthKey = getCurrentMonthKey(nowDate)
+  const totalBillsAmount = state.bills.reduce(
+    (sum, b) => sum + getBillAmountForMonth(b, currentMonthKey),
+    0
+  )
   const sortedBills = [...state.bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate))
 
   function handleAddTransaction(e: React.FormEvent) {
@@ -586,7 +600,7 @@ export function FinancesPage() {
               step="0.01"
               value={billAmount}
               onValueChange={setBillAmount}
-              placeholder="Amount $"
+              placeholder={billVariableAmount ? 'Est. $' : 'Amount $'}
               required
             />
 
@@ -685,6 +699,26 @@ export function FinancesPage() {
               />
               Autopay enabled
             </label>
+
+            <label
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '7px',
+                fontSize: '12px',
+                color: 'var(--text-secondary)',
+                cursor: 'pointer',
+              }}
+              title="Enable for utilities like electric or water whose dollar total changes each month"
+            >
+              <input
+                type="checkbox"
+                checked={billVariableAmount}
+                onChange={(e) => setBillVariableAmount(e.target.checked)}
+                style={{ accentColor: 'var(--accent)' }}
+              />
+              Variable monthly amount
+            </label>
           </div>
         </form>
 
@@ -699,13 +733,23 @@ export function FinancesPage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(310px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 290px), 1fr))',
               gap: '10px',
             }}
           >
             {sortedBills.map((bill) => {
               const isRecurring = bill.isRecurring ?? bill.frequency !== 'One-Time'
-              const cycleDueLabel = getEffectiveCycleDueDateLabel(bill, nowDate)
+              const cycle = getBillCycleStatus(bill, nowDate)
+              const activeAmount = getBillAmountForMonth(bill, currentMonthKey)
+              const isEditingAmount = editingBillId === bill.id
+              const toneClass =
+                cycle.statusTone === 'paid'
+                  ? 'positive'
+                  : cycle.statusTone === 'overdue'
+                    ? 'negative'
+                    : cycle.statusTone === 'due-soon'
+                      ? 'amber'
+                      : ''
               return (
               <div
                 key={bill.id}
@@ -727,18 +771,51 @@ export function FinancesPage() {
                       </div>
                       <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
                         {bill.category} · {isRecurring ? `Recurring (${bill.frequency})` : 'One-Time'}
+                        {bill.isVariableAmount ? ' · Variable' : ''}
                         {bill.autopay ? ' · Autopay' : ''}
                       </div>
                     </div>
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <span className="tabular" style={{ fontSize: '15px', fontWeight: 500 }}>
-                      {formatUsdExact(bill.amount)}
-                    </span>
+                    <button
+                      type="button"
+                      className="mini-ctrl-btn tabular"
+                      title={
+                        bill.isVariableAmount
+                          ? 'Update this month’s statement amount'
+                          : 'Edit bill amount'
+                      }
+                      style={{ fontSize: '13.5px', fontWeight: 550, color: 'var(--text-primary)' }}
+                      onClick={() => {
+                        setEditingBillId(bill.id)
+                        setEditBillAmountInput(String(activeAmount))
+                      }}
+                    >
+                      {formatUsdExact(activeAmount)}
+                      <Pencil size={11} style={{ opacity: 0.6 }} />
+                    </button>
                     <ActionMenu
                       ariaLabel="Bill actions"
                       items={[
+                        {
+                          label: cycle.paid ? 'Mark unpaid for month' : 'Mark paid for month',
+                          icon: <Check size={13} />,
+                          onClick: () => toggleBillPaid(bill.id),
+                        },
+                        {
+                          label: bill.isVariableAmount ? 'Update month statement $' : 'Edit amount',
+                          icon: <Pencil size={13} />,
+                          onClick: () => {
+                            setEditingBillId(bill.id)
+                            setEditBillAmountInput(String(activeAmount))
+                          },
+                        },
+                        {
+                          label: bill.isVariableAmount ? 'Set as fixed amount' : 'Mark as variable monthly',
+                          onClick: () =>
+                            updateBill(bill.id, { isVariableAmount: !bill.isVariableAmount }),
+                        },
                         {
                           label: isRecurring ? 'Set as one-time' : 'Mark as recurring',
                           onClick: () =>
@@ -766,39 +843,127 @@ export function FinancesPage() {
                   </div>
                 </div>
 
+                {isEditingAmount && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const parsed = Number(editBillAmountInput)
+                      if (!Number.isNaN(parsed) && parsed >= 0) {
+                        if (bill.isVariableAmount) {
+                          setBillAmountForMonth(bill.id, currentMonthKey, parsed)
+                        } else {
+                          updateBill(bill.id, { amount: parsed })
+                        }
+                      }
+                      setEditingBillId(null)
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      flexWrap: 'wrap',
+                      padding: '8px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'rgba(255, 255, 255, 0.025)',
+                    }}
+                  >
+                    <div style={{ flex: 1, minWidth: '110px' }}>
+                      <NumberInput
+                        ariaLabel={`Update ${bill.name} amount`}
+                        min={0}
+                        step="0.01"
+                        value={editBillAmountInput}
+                        onValueChange={setEditBillAmountInput}
+                        placeholder="Amount $"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      className="os-btn os-btn-primary"
+                      style={{ height: '32px', padding: '0 12px' }}
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      className="os-btn os-btn-ghost"
+                      style={{ height: '32px', padding: '0 10px' }}
+                      onClick={() => setEditingBillId(null)}
+                    >
+                      Cancel
+                    </button>
+                  </form>
+                )}
+
                 <div
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'space-between',
                     gap: '8px',
+                    flexWrap: 'wrap',
                     paddingTop: '8px',
                     borderTop: '1px solid var(--border-subtle)',
                   }}
                 >
-                  <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    Due: <strong style={{ color: 'var(--text-primary)' }}>{cycleDueLabel}</strong>
-                  </span>
-                  <input
-                    type="date"
-                    aria-label={`${bill.name} due date`}
-                    value={bill.dueDate}
-                    onChange={(e) => updateBill(bill.id, { dueDate: e.target.value })}
-                    onClick={(e) => {
-                      try {
-                        e.currentTarget.showPicker?.()
-                      } catch {
-                        // Ignore
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <span className={`badge-delta ${toneClass}`}>
+                      {cycle.statusLabel}
+                    </span>
+                    <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                      {cycle.paid && cycle.nextDueLabel ? (
+                        <>
+                          Next: <strong style={{ color: 'var(--text-primary)' }}>{cycle.nextDueLabel}</strong>
+                        </>
+                      ) : (
+                        <>
+                          Due: <strong style={{ color: 'var(--text-primary)' }}>{cycle.currentDueLabel}</strong>
+                        </>
+                      )}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <button
+                      type="button"
+                      className={`mini-ctrl-btn ${cycle.paid ? 'active' : ''}`}
+                      onClick={() => toggleBillPaid(bill.id)}
+                      title={cycle.paid ? 'Mark unpaid' : 'Mark paid for current month'}
+                      style={
+                        cycle.paid
+                          ? {
+                              color: '#6ee7b7',
+                              borderColor: 'rgba(52, 211, 153, 0.35)',
+                              background: 'rgba(52, 211, 153, 0.12)',
+                            }
+                          : undefined
                       }
-                    }}
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: '7px',
-                      border: '1px solid var(--border-subtle)',
-                      background: 'var(--bg-input)',
-                      fontSize: '11px',
-                    }}
-                  />
+                    >
+                      <Check size={11} />
+                      {cycle.paid ? 'Paid' : 'Mark Paid'}
+                    </button>
+                    <input
+                      type="date"
+                      aria-label={`${bill.name} due date`}
+                      value={bill.dueDate}
+                      onChange={(e) => updateBill(bill.id, { dueDate: e.target.value })}
+                      onClick={(e) => {
+                        try {
+                          e.currentTarget.showPicker?.()
+                        } catch {
+                          // Ignore
+                        }
+                      }}
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '7px',
+                        border: '1px solid var(--border-subtle)',
+                        background: 'var(--bg-input)',
+                        fontSize: '11px',
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
               )
@@ -1814,7 +1979,7 @@ export function CalendarPage() {
                   {bill.name}
                 </span>
                 <span className="tabular" style={{ fontSize: '10.5px', flexShrink: 0 }}>
-                  {formatUsdExact(bill.amount)}
+                  {formatUsdExact(getBillAmountForMonth(bill, iso.slice(0, 7)))}
                 </span>
               </div>
             ))}
@@ -2044,7 +2209,7 @@ export function CalendarPage() {
                     ...bills.map((bill) => ({
                       key: `bill-${bill.id}`,
                       className: 'calendar-day-tag bill',
-                      text: `${bill.name} · ${formatUsd(bill.amount)}`,
+                      text: `${bill.name} · ${formatUsd(getBillAmountForMonth(bill, iso.slice(0, 7)))}`,
                     })),
                     ...fitnessBadges,
                   ]
@@ -2162,7 +2327,9 @@ export function CalendarPage() {
                             style={{ whiteSpace: 'normal', padding: '5px 7px' }}
                           >
                             <div>
-                              <div style={{ fontSize: '9.5px', opacity: 0.85 }}>{formatUsdExact(bill.amount)}</div>
+                              <div style={{ fontSize: '9.5px', opacity: 0.85 }}>
+                                {formatUsdExact(getBillAmountForMonth(bill, wd.iso.slice(0, 7)))}
+                              </div>
                               <div>{bill.name}</div>
                             </div>
                           </div>
@@ -2352,21 +2519,27 @@ export function CalendarPage() {
                       />
                     </div>
                   ))}
-                  {selectedDayData.bills.map((bill) => (
+                  {selectedDayData.bills.map((bill) => {
+                    const selMonth = (selectedIso ?? todayIso).slice(0, 7)
+                    const billAmt = getBillAmountForMonth(bill, selMonth)
+                    const paid = isBillPaidForMonth(bill, selMonth)
+                    return (
                     <div
                       key={bill.id}
                       className="os-subcard"
                       style={{ padding: '7px 10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
                     >
                       <span style={{ fontSize: '12px', color: '#bbf7d0' }}>
-                        Bill · {bill.name} ({formatUsdExact(bill.amount)})
+                        Bill · {bill.name} ({formatUsdExact(billAmt)})
                       </span>
                       <span style={{ fontSize: '10.5px', color: 'var(--text-muted)' }}>
+                        {paid ? 'Paid · ' : ''}
                         {bill.frequency}
                         {bill.autopay ? ' · Autopay' : ''}
                       </span>
                     </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </article>

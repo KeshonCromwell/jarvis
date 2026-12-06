@@ -8,6 +8,17 @@ export function getCurrentMonthShort(date = new Date()): string {
   return new Intl.DateTimeFormat('en-US', { month: 'short' }).format(date)
 }
 
+export function getBillAmountForMonth(
+  bill: BillItem,
+  monthKey = getCurrentMonthKey()
+): number {
+  const override = bill.monthlyAmounts?.[monthKey]
+  if (typeof override === 'number' && !Number.isNaN(override)) {
+    return Math.max(0, override)
+  }
+  return Math.max(0, bill.amount)
+}
+
 export function isBillPaidForMonth(
   bill: BillItem,
   monthKey = getCurrentMonthKey()
@@ -29,22 +40,179 @@ export function isBillPaidForMonth(
   return false
 }
 
+function parseIsoParts(isoDate: string): [number, number, number] | null {
+  if (!isoDate) return null
+  const parts = isoDate.split('-').map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return null
+  return [parts[0], parts[1], parts[2]]
+}
+
+function startOfLocalDay(d: Date): Date {
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate())
+}
+
+function formatMonthDay(d: Date): string {
+  return new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit' }).format(d)
+}
+
+export function getEffectiveCycleDate(bill: BillItem, now = new Date()): Date | null {
+  const parsed = parseIsoParts(bill.dueDate)
+  if (!parsed) return null
+  const [bYear, bMonth, bDay] = parsed
+  const today = startOfLocalDay(now)
+
+  if (bill.frequency === 'Monthly') {
+    const daysInMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate()
+    return new Date(today.getFullYear(), today.getMonth(), Math.min(bDay, daysInMonth))
+  }
+
+  if (bill.frequency === 'Yearly') {
+    const targetYear = today.getFullYear()
+    const daysInMonth = new Date(targetYear, bMonth, 0).getDate()
+    return new Date(targetYear, bMonth - 1, Math.min(bDay, daysInMonth))
+  }
+
+  if (bill.frequency === 'Weekly') {
+    const start = new Date(bYear, bMonth - 1, bDay)
+    const diffDays = Math.floor((today.getTime() - start.getTime()) / (1000 * 60 * 60 * 24))
+    if (diffDays <= 0) return start
+    const weeksPassed = Math.floor(diffDays / 7)
+    const candidate = new Date(start)
+    candidate.setDate(start.getDate() + weeksPassed * 7)
+    if (candidate < today) {
+      candidate.setDate(candidate.getDate() + 7)
+    }
+    return candidate
+  }
+
+  return new Date(bYear, bMonth - 1, bDay)
+}
+
+export function getNextCycleDate(bill: BillItem, currentCycleDate: Date): Date | null {
+  const parsed = parseIsoParts(bill.dueDate)
+  if (!parsed) return null
+  const [, bMonth, bDay] = parsed
+
+  if (bill.frequency === 'Monthly') {
+    const nextMonthIdx = currentCycleDate.getMonth() + 1
+    const nextYear = currentCycleDate.getFullYear() + Math.floor(nextMonthIdx / 12)
+    const normalizedMonth = nextMonthIdx % 12
+    const daysInNext = new Date(nextYear, normalizedMonth + 1, 0).getDate()
+    return new Date(nextYear, normalizedMonth, Math.min(bDay, daysInNext))
+  }
+
+  if (bill.frequency === 'Weekly') {
+    const next = new Date(currentCycleDate)
+    next.setDate(currentCycleDate.getDate() + 7)
+    return next
+  }
+
+  if (bill.frequency === 'Yearly') {
+    const nextYear = currentCycleDate.getFullYear() + 1
+    const daysInMonth = new Date(nextYear, bMonth, 0).getDate()
+    return new Date(nextYear, bMonth - 1, Math.min(bDay, daysInMonth))
+  }
+
+  return null
+}
+
 export function getEffectiveCycleDueDateLabel(
   bill: BillItem,
   now = new Date()
 ): string {
-  if (!bill.dueDate) return 'No date'
-  const parts = bill.dueDate.split('-').map(Number)
-  if (parts.length !== 3 || parts.some(Number.isNaN)) return bill.dueDate
+  const cycleDate = getEffectiveCycleDate(bill, now)
+  if (!cycleDate) return bill.dueDate ? formatShortDueDate(bill.dueDate) : 'No date'
+  return formatMonthDay(cycleDate)
+}
 
-  if (bill.frequency === 'Monthly') {
-    const [, , bDay] = parts
-    const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
-    const d = new Date(now.getFullYear(), now.getMonth(), Math.min(bDay, daysInMonth))
-    return new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit' }).format(d)
+export interface BillCycleStatus {
+  monthKey: string
+  paid: boolean
+  currentDueLabel: string
+  nextDueLabel: string | null
+  statusLabel: string
+  statusTone: 'paid' | 'due-soon' | 'overdue' | 'neutral'
+}
+
+export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleStatus {
+  const monthKey = getCurrentMonthKey(now)
+  const paid = isBillPaidForMonth(bill, monthKey)
+  const isRecurring = bill.isRecurring ?? bill.frequency !== 'One-Time'
+  const currentDate = getEffectiveCycleDate(bill, now)
+  const currentDueLabel = currentDate ? formatMonthDay(currentDate) : 'No date'
+
+  let nextDueLabel: string | null = null
+  if (isRecurring && currentDate) {
+    const nextDate = getNextCycleDate(bill, currentDate)
+    if (nextDate) {
+      nextDueLabel = formatMonthDay(nextDate)
+    }
   }
 
-  return formatShortDueDate(bill.dueDate)
+  if (paid) {
+    return {
+      monthKey,
+      paid: true,
+      currentDueLabel,
+      nextDueLabel,
+      statusLabel: bill.autopay ? 'Autopay · Paid' : `Paid · ${getCurrentMonthShort(now)}`,
+      statusTone: 'paid',
+    }
+  }
+
+  if (!currentDate) {
+    return {
+      monthKey,
+      paid: false,
+      currentDueLabel,
+      nextDueLabel,
+      statusLabel: 'Upcoming',
+      statusTone: 'neutral',
+    }
+  }
+
+  const today = startOfLocalDay(now)
+  const diffDays = Math.round((currentDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24))
+
+  if (diffDays < 0) {
+    return {
+      monthKey,
+      paid: false,
+      currentDueLabel,
+      nextDueLabel,
+      statusLabel: `Past due ${Math.abs(diffDays)}d`,
+      statusTone: 'overdue',
+    }
+  }
+  if (diffDays === 0) {
+    return {
+      monthKey,
+      paid: false,
+      currentDueLabel,
+      nextDueLabel,
+      statusLabel: 'Due Today',
+      statusTone: 'due-soon',
+    }
+  }
+  if (diffDays <= 5) {
+    return {
+      monthKey,
+      paid: false,
+      currentDueLabel,
+      nextDueLabel,
+      statusLabel: `Due in ${diffDays}d`,
+      statusTone: 'due-soon',
+    }
+  }
+
+  return {
+    monthKey,
+    paid: false,
+    currentDueLabel,
+    nextDueLabel,
+    statusLabel: 'Upcoming',
+    statusTone: 'neutral',
+  }
 }
 
 export function formatShortDueDate(isoDate: string): string {
@@ -53,7 +221,7 @@ export function formatShortDueDate(isoDate: string): string {
   if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate
   const [year, month, day] = parts
   const d = new Date(year, month - 1, day)
-  return new Intl.DateTimeFormat('en-US', { month: 'short', day: '2-digit' }).format(d)
+  return formatMonthDay(d)
 }
 
 export function formatTime12h(time24: string): string {
@@ -88,7 +256,8 @@ export function doesBillOccurOnCalendarDay(
   }
 
   if (bill.frequency === 'Yearly') {
-    return bMonth - 1 === monthIndex && bDay === day
+    const daysInCurrentMonth = new Date(year, monthIndex + 1, 0).getDate()
+    return bMonth - 1 === monthIndex && day === Math.min(bDay, daysInCurrentMonth)
   }
 
   if (bill.frequency === 'Weekly') {

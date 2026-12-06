@@ -47,6 +47,8 @@ export interface BillItem {
   dueDate: string
   frequency: 'Monthly' | 'Weekly' | 'Yearly' | 'One-Time'
   isRecurring?: boolean
+  isVariableAmount?: boolean
+  monthlyAmounts?: Record<string, number>
   autopay: boolean
   paidThisCycle: boolean
   paidMonths?: Record<string, boolean>

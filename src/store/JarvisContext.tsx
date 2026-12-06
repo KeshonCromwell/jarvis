@@ -525,7 +525,12 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     const newBill: BillItem = {
       ...bill,
       isRecurring: bill.isRecurring ?? bill.frequency !== 'One-Time',
+      isVariableAmount: Boolean(bill.isVariableAmount),
       amount: Math.max(0, bill.amount),
+      monthlyAmounts: {
+        ...(bill.monthlyAmounts ?? {}),
+        [currentMonthKey]: Math.max(0, bill.amount),
+      },
       id: `bill-${Date.now()}`,
       paidThisCycle: autoPaid,
       paidMonths: initialMonths,
@@ -544,10 +549,16 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         if (b.id !== billId) return b
         const nextAutopay = patch.autopay !== undefined ? patch.autopay : b.autopay
         const nextMonths = { ...(b.paidMonths ?? {}), ...(patch.paidMonths ?? {}) }
+        const nextAmounts = { ...(b.monthlyAmounts ?? {}), ...(patch.monthlyAmounts ?? {}) }
         let nextPaidCycle = patch.paidThisCycle !== undefined ? patch.paidThisCycle : b.paidThisCycle
         if (patch.autopay === true) {
           nextMonths[currentMonthKey] = true
           nextPaidCycle = true
+        }
+        const resolvedAmount =
+          patch.amount !== undefined ? Math.max(0, patch.amount) : b.amount
+        if (patch.amount !== undefined && !b.isVariableAmount && patch.isVariableAmount !== true) {
+          nextAmounts[currentMonthKey] = resolvedAmount
         }
         return {
           ...b,
@@ -555,7 +566,28 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
           autopay: nextAutopay,
           paidThisCycle: nextPaidCycle,
           paidMonths: nextMonths,
-          amount: patch.amount !== undefined ? Math.max(0, patch.amount) : b.amount,
+          monthlyAmounts: nextAmounts,
+          amount: resolvedAmount,
+        }
+      }),
+    }))
+  }
+
+  function setBillAmountForMonth(billId: string, monthKey: string, amount: number) {
+    const safeAmount = Math.max(0, amount)
+    const currentMonthKey = getCurrentMonthKey()
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) => {
+        if (b.id !== billId) return b
+        return {
+          ...b,
+          // Keep bill.amount synced with the latest entered amount so future months start with this baseline
+          amount: monthKey >= currentMonthKey ? safeAmount : b.amount,
+          monthlyAmounts: {
+            ...(b.monthlyAmounts ?? {}),
+            [monthKey]: safeAmount,
+          },
         }
       }),
     }))
@@ -1342,6 +1374,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         deleteTransaction,
         addBill,
         updateBill,
+        setBillAmountForMonth,
         toggleBillPaid,
         toggleBillMonthPaid,
         deleteBill,
