@@ -40,6 +40,30 @@ export function isBillPaidForMonth(
   return false
 }
 
+export function getBillPaidAmountForMonth(
+  bill: BillItem,
+  monthKey = getCurrentMonthKey()
+): number {
+  const total = getBillAmountForMonth(bill, monthKey)
+  if (isBillPaidForMonth(bill, monthKey)) {
+    return total
+  }
+  const logged = bill.paidAmounts?.[monthKey]
+  if (typeof logged === 'number' && !Number.isNaN(logged) && logged > 0) {
+    return Math.min(total, logged)
+  }
+  return 0
+}
+
+export function getBillRemainingForMonth(
+  bill: BillItem,
+  monthKey = getCurrentMonthKey()
+): number {
+  const total = getBillAmountForMonth(bill, monthKey)
+  const paid = getBillPaidAmountForMonth(bill, monthKey)
+  return Math.max(0, Math.round((total - paid) * 100) / 100)
+}
+
 function parseIsoParts(isoDate: string): [number, number, number] | null {
   if (!isoDate) return null
   const parts = isoDate.split('-').map(Number)
@@ -128,6 +152,10 @@ export function getEffectiveCycleDueDateLabel(
 export interface BillCycleStatus {
   monthKey: string
   paid: boolean
+  paidAmount: number
+  remainingAmount: number
+  pastDueAmount: number
+  minimumDue: number
   currentDueLabel: string
   nextDueLabel: string | null
   statusLabel: string
@@ -136,7 +164,12 @@ export interface BillCycleStatus {
 
 export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleStatus {
   const monthKey = getCurrentMonthKey(now)
+  const totalAmount = getBillAmountForMonth(bill, monthKey)
   const paid = isBillPaidForMonth(bill, monthKey)
+  const paidAmount = getBillPaidAmountForMonth(bill, monthKey)
+  const remainingAmount = getBillRemainingForMonth(bill, monthKey)
+  const pastDueAmount = Math.max(0, bill.pastDueAmount ?? 0)
+  const minimumDue = Math.max(0, bill.minimumDue ?? 0)
   const isRecurring = bill.isRecurring ?? bill.frequency !== 'One-Time'
   const currentDate = getEffectiveCycleDate(bill, now)
   const currentDueLabel = currentDate ? formatMonthDay(currentDate) : 'No date'
@@ -149,10 +182,14 @@ export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleS
     }
   }
 
-  if (paid) {
+  if (paid || (totalAmount > 0 && remainingAmount === 0)) {
     return {
       monthKey,
       paid: true,
+      paidAmount: totalAmount,
+      remainingAmount: 0,
+      pastDueAmount: 0,
+      minimumDue: 0,
       currentDueLabel,
       nextDueLabel,
       statusLabel: bill.autopay ? 'Autopay · Paid' : `Paid · ${getCurrentMonthShort(now)}`,
@@ -160,10 +197,29 @@ export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleS
     }
   }
 
+  if (paidAmount > 0 && remainingAmount > 0) {
+    return {
+      monthKey,
+      paid: false,
+      paidAmount,
+      remainingAmount,
+      pastDueAmount,
+      minimumDue,
+      currentDueLabel,
+      nextDueLabel,
+      statusLabel: `Partial · ${formatCurrencyExact(remainingAmount)} left`,
+      statusTone: 'due-soon',
+    }
+  }
+
   if (!currentDate) {
     return {
       monthKey,
       paid: false,
+      paidAmount,
+      remainingAmount,
+      pastDueAmount,
+      minimumDue,
       currentDueLabel,
       nextDueLabel,
       statusLabel: 'Upcoming',
@@ -178,6 +234,10 @@ export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleS
     return {
       monthKey,
       paid: false,
+      paidAmount,
+      remainingAmount,
+      pastDueAmount,
+      minimumDue,
       currentDueLabel,
       nextDueLabel,
       statusLabel: `Past due ${Math.abs(diffDays)}d`,
@@ -188,6 +248,10 @@ export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleS
     return {
       monthKey,
       paid: false,
+      paidAmount,
+      remainingAmount,
+      pastDueAmount,
+      minimumDue,
       currentDueLabel,
       nextDueLabel,
       statusLabel: 'Due Today',
@@ -198,6 +262,10 @@ export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleS
     return {
       monthKey,
       paid: false,
+      paidAmount,
+      remainingAmount,
+      pastDueAmount,
+      minimumDue,
       currentDueLabel,
       nextDueLabel,
       statusLabel: `Due in ${diffDays}d`,
@@ -208,6 +276,10 @@ export function getBillCycleStatus(bill: BillItem, now = new Date()): BillCycleS
   return {
     monthKey,
     paid: false,
+    paidAmount,
+    remainingAmount,
+    pastDueAmount,
+    minimumDue,
     currentDueLabel,
     nextDueLabel,
     statusLabel: 'Upcoming',

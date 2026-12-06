@@ -56,6 +56,7 @@ export function normalizeJarvisState(parsed: Partial<JarvisState> | null | undef
           isRecurring: b.isRecurring ?? b.frequency !== 'One-Time',
           isVariableAmount: Boolean(b.isVariableAmount),
           monthlyAmounts: b.monthlyAmounts ?? {},
+          paidAmounts: b.paidAmounts ?? {},
           paidMonths: b.paidMonths ?? {},
         }))
       : [],

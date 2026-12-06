@@ -12,11 +12,13 @@ import {
   Dumbbell,
   FileText,
   FolderPlus,
+  Mail,
   NotebookPen,
   Pencil,
   Pin,
   Plus,
   Receipt,
+  RefreshCw,
   Search,
   Star,
   Trash2,
@@ -44,11 +46,20 @@ import {
   formatTime12h,
   getBillAmountForMonth,
   getBillCycleStatus,
+  getBillRemainingForMonth,
   getCurrentMonthKey,
   isBillPaidForMonth,
   toIsoDate,
 } from '../utils/bills'
+import { parseBillEmail, SAMPLE_UTILITY_EMAIL } from '../utils/billEmailParser'
 import { getDateFitnessSnapshot, type DateFitnessSnapshot } from '../utils/fitnessEngine'
+import {
+  ensureBillIngestToken,
+  fetchPendingBillEmails,
+  getSupabaseClient,
+  markBillInboxEventStatus,
+  type BillInboxEvent,
+} from '../utils/supabaseSync'
 
 function getLocalTodayIso(): string {
   const now = new Date()
@@ -100,6 +111,7 @@ const BILL_CATEGORIES = [
 export function FinancesPage() {
   const {
     state,
+    cloudSync,
     addAccount,
     updateAccountBalance,
     deleteAccount,
@@ -109,6 +121,7 @@ export function FinancesPage() {
     addBill,
     updateBill,
     setBillAmountForMonth,
+    logBillPayment,
     toggleBillPaid,
     deleteBill,
   } = useJarvis()
@@ -129,6 +142,20 @@ export function FinancesPage() {
   const [billVariableAmount, setBillVariableAmount] = useState(false)
   const [editingBillId, setEditingBillId] = useState<string | null>(null)
   const [editBillAmountInput, setEditBillAmountInput] = useState('')
+  const [editBillPastDueInput, setEditBillPastDueInput] = useState('')
+  const [editBillMinDueInput, setEditBillMinDueInput] = useState('')
+  const [payingBillId, setPayingBillId] = useState<string | null>(null)
+  const [partialPayInput, setPartialPayInput] = useState('')
+
+  const [emailSyncOpen, setEmailSyncOpen] = useState(false)
+  const [emailSyncTab, setEmailSyncTab] = useState<'paste' | 'gmail'>('paste')
+  const [rawBillEmailText, setRawBillEmailText] = useState('')
+  const [emailTargetBillId, setEmailTargetBillId] = useState<string>('auto')
+  const [emailSyncMsg, setEmailSyncMsg] = useState<string | null>(null)
+  const [ingestToken, setIngestToken] = useState<string | null>(null)
+  const [ingestBusy, setIngestBusy] = useState(false)
+  const [pendingInboxEmails, setPendingInboxEmails] = useState<BillInboxEvent[]>([])
+  const [copiedLabel, setCopiedLabel] = useState<string | null>(null)
 
   const [selectedAccountId, setSelectedAccountId] = useState<string>('')
   const [txDirection, setTxDirection] = useState<'out' | 'in'>('out')
@@ -266,7 +293,128 @@ export function FinancesPage() {
     (sum, b) => sum + getBillAmountForMonth(b, currentMonthKey),
     0
   )
+  const totalBillsRemaining = state.bills.reduce(
+    (sum, b) => sum + getBillRemainingForMonth(b, currentMonthKey),
+    0
+  )
   const sortedBills = [...state.bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+
+  const parsedEmailPreview = rawBillEmailText.trim()
+    ? parseBillEmail({ body: rawBillEmailText })
+    : null
+
+  async function refreshGmailSyncState(generateIfMissing = false) {
+    const client = getSupabaseClient()
+    if (!client || !cloudSync.userId) return
+    setIngestBusy(true)
+    try {
+      if (generateIfMissing || !ingestToken) {
+        const keyRes = await ensureBillIngestToken(client, cloudSync.userId)
+        if (keyRes.token) setIngestToken(keyRes.token)
+        else if (keyRes.error) setEmailSyncMsg(keyRes.error)
+      }
+      const inboxRes = await fetchPendingBillEmails(client, cloudSync.userId)
+      if (!inboxRes.error) setPendingInboxEmails(inboxRes.events)
+    } finally {
+      setIngestBusy(false)
+    }
+  }
+
+  function applyParsedBillToTracker(data: {
+    billName: string
+    category: string
+    sender?: string
+    amount: number | null
+    pastDueAmount: number | null
+    minimumDue: number | null
+    dueDate: string | null
+    preferredBillId?: string
+  }) {
+    const cleanName = data.billName.trim() || 'Utility Bill'
+    const normalizedAmount = data.amount ?? 0
+    const dueIso = data.dueDate || getLocalTodayIso()
+    const targetKey = dueIso.slice(0, 7)
+
+    const matchedBill =
+      data.preferredBillId && data.preferredBillId !== 'auto' && data.preferredBillId !== 'new'
+        ? state.bills.find((b) => b.id === data.preferredBillId)
+        : data.preferredBillId === 'new'
+          ? undefined
+          : state.bills.find((b) => {
+              if (b.emailSenderFilter && data.sender) {
+                if (data.sender.toLowerCase().includes(b.emailSenderFilter.toLowerCase())) return true
+              }
+              return b.name.toLowerCase() === cleanName.toLowerCase()
+            })
+
+    if (matchedBill) {
+      setBillAmountForMonth(matchedBill.id, targetKey, normalizedAmount)
+      updateBill(matchedBill.id, {
+        isVariableAmount: true,
+        dueDate: dueIso,
+        pastDueAmount: data.pastDueAmount ?? undefined,
+        minimumDue: data.minimumDue ?? undefined,
+        emailSenderFilter: matchedBill.emailSenderFilter || data.sender || undefined,
+      })
+      setEmailSyncMsg(
+        `Updated "${matchedBill.name}" to ${formatUsdExact(normalizedAmount)} (${formatShortDueDate(dueIso)}).`
+      )
+      return
+    }
+
+    addBill({
+      name: cleanName,
+      category: data.category || 'Utility',
+      amount: normalizedAmount,
+      pastDueAmount: data.pastDueAmount ?? undefined,
+      minimumDue: data.minimumDue ?? undefined,
+      dueDate: dueIso,
+      frequency: 'Monthly',
+      isRecurring: true,
+      isVariableAmount: true,
+      emailSenderFilter: data.sender || undefined,
+      autopay: false,
+    })
+    setEmailSyncMsg(
+      `Created "${cleanName}" (${formatUsdExact(normalizedAmount)}) as a variable monthly bill.`
+    )
+  }
+
+  function copyHelperText(label: string, value: string) {
+    navigator.clipboard?.writeText(value).catch(() => {})
+    setCopiedLabel(label)
+    window.setTimeout(() => setCopiedLabel(null), 2200)
+  }
+
+  const webhookOrigin =
+    typeof window !== 'undefined' ? window.location.origin : 'https://jarvis-eight-tau-74.vercel.app'
+  const webhookUrl = ingestToken
+    ? `${webhookOrigin}/api/inbound-bill?token=${ingestToken}`
+    : `${webhookOrigin}/api/inbound-bill?token=YOUR_TOKEN`
+
+  const appsScriptSnippet = `function syncJarvisBills() {
+  var label = GmailApp.getUserLabelByName('JARVIS-Bills');
+  if (!label) return;
+  var webhookUrl = '${webhookUrl}';
+  var threads = label.getThreads(0, 15);
+  for (var i = 0; i < threads.length; i++) {
+    var msgs = threads[i].getMessages();
+    for (var j = 0; j < msgs.length; j++) {
+      var m = msgs[j];
+      if (!m.isUnread()) continue;
+      UrlFetchApp.fetch(webhookUrl, {
+        method: 'post',
+        contentType: 'application/json',
+        payload: JSON.stringify({
+          from: m.getFrom(),
+          subject: m.getSubject(),
+          body: m.getPlainBody()
+        })
+      });
+      m.markRead();
+    }
+  }
+}`
 
   function handleAddTransaction(e: React.FormEvent) {
     e.preventDefault()
@@ -515,9 +663,308 @@ export function FinancesPage() {
               {state.bills.length} {state.bills.length === 1 ? 'bill' : 'bills'} ·{' '}
               {formatUsdExact(totalBillsAmount)}/mo
             </span>
-            <span className="badge-delta accent">Synced to Calendar</span>
+            {totalBillsRemaining > 0 && totalBillsRemaining < totalBillsAmount && (
+              <span className="badge-delta amber tabular">
+                {formatUsdExact(totalBillsRemaining)} remaining
+              </span>
+            )}
+            <button
+              type="button"
+              className={`os-btn ${emailSyncOpen ? 'os-btn-primary' : ''}`}
+              style={{ height: '30px', padding: '0 11px', fontSize: '11.5px' }}
+              onClick={() => {
+                const next = !emailSyncOpen
+                setEmailSyncOpen(next)
+                setEmailSyncMsg(null)
+                if (next && cloudSync.userId) {
+                  void refreshGmailSyncState(false)
+                }
+              }}
+            >
+              <Mail size={13} />
+              Email Sync
+              {pendingInboxEmails.length > 0 && (
+                <span className="badge-delta positive" style={{ padding: '1px 5px', fontSize: '9.5px' }}>
+                  {pendingInboxEmails.length}
+                </span>
+              )}
+            </button>
           </div>
         </div>
+
+        {emailSyncOpen && (
+          <div
+            className="os-subcard"
+            style={{ display: 'flex', flexDirection: 'column', gap: '12px', marginBottom: '14px' }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+              <div>
+                <div style={{ fontSize: '13.5px', fontWeight: 550 }}>Utility Email Importer & Gmail Filter</div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                  Test with a pasted bill email now, or connect Gmail to auto-forward only chosen company bills
+                </div>
+              </div>
+              <div className="pill-tabs">
+                <button
+                  type="button"
+                  className={`pill-tab ${emailSyncTab === 'paste' ? 'active' : ''}`}
+                  onClick={() => setEmailSyncTab('paste')}
+                >
+                  Paste / Test Email
+                </button>
+                <button
+                  type="button"
+                  className={`pill-tab ${emailSyncTab === 'gmail' ? 'active' : ''}`}
+                  onClick={() => {
+                    setEmailSyncTab('gmail')
+                    if (cloudSync.userId) void refreshGmailSyncState(false)
+                  }}
+                >
+                  Gmail Auto-Filter
+                </button>
+              </div>
+            </div>
+
+            {emailSyncTab === 'paste' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                    Paste text from any electric, water, gas, or phone bill email:
+                  </span>
+                  <button
+                    type="button"
+                    className="mini-ctrl-btn"
+                    onClick={() => {
+                      setRawBillEmailText(SAMPLE_UTILITY_EMAIL)
+                      setEmailSyncMsg(null)
+                    }}
+                  >
+                    Load $540 Sample Utility Email
+                  </button>
+                </div>
+                <textarea
+                  value={rawBillEmailText}
+                  onChange={(e) => setRawBillEmailText(e.target.value)}
+                  rows={5}
+                  placeholder="Paste your bill notification email here (amount, past due, minimum payment, due date)..."
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-subtle)',
+                    background: 'var(--bg-input)',
+                    fontSize: '12.5px',
+                    lineHeight: 1.45,
+                    resize: 'vertical',
+                  }}
+                />
+
+                {parsedEmailPreview && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '10px',
+                      padding: '10px 12px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-medium)',
+                      background: 'rgba(255, 255, 255, 0.03)',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontSize: '13px', fontWeight: 600 }}>
+                          {parsedEmailPreview.billName}
+                          <span style={{ fontSize: '11px', fontWeight: 400, color: 'var(--text-muted)', marginLeft: '8px' }}>
+                            {parsedEmailPreview.category}
+                          </span>
+                        </div>
+                        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginTop: '6px' }}>
+                          <span className="badge-delta accent tabular">
+                            Total: {parsedEmailPreview.amount !== null ? formatUsdExact(parsedEmailPreview.amount) : 'Not found'}
+                          </span>
+                          {parsedEmailPreview.pastDueAmount !== null && parsedEmailPreview.pastDueAmount > 0 && (
+                            <span className="badge-delta negative tabular">
+                              Past Due: {formatUsdExact(parsedEmailPreview.pastDueAmount)}
+                            </span>
+                          )}
+                          {parsedEmailPreview.minimumDue !== null && parsedEmailPreview.minimumDue > 0 && (
+                            <span className="badge-delta amber tabular">
+                              Min Due: {formatUsdExact(parsedEmailPreview.minimumDue)}
+                            </span>
+                          )}
+                          {parsedEmailPreview.dueDate && (
+                            <span className="badge-delta">
+                              Due: {formatShortDueDate(parsedEmailPreview.dueDate)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        <select
+                          aria-label="Link email to bill"
+                          value={emailTargetBillId}
+                          onChange={(e) => setEmailTargetBillId(e.target.value)}
+                          style={{
+                            padding: '7px 9px',
+                            borderRadius: '8px',
+                            border: '1px solid var(--border-subtle)',
+                            background: 'var(--bg-input)',
+                            fontSize: '12px',
+                          }}
+                        >
+                          <option value="auto">Auto-match or Create New</option>
+                          <option value="new">Create New Variable Bill</option>
+                          {state.bills.map((b) => (
+                            <option key={b.id} value={b.id}>
+                              Update: {b.name}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          className="os-btn os-btn-primary"
+                          onClick={() => {
+                            applyParsedBillToTracker({
+                              ...parsedEmailPreview,
+                              preferredBillId: emailTargetBillId,
+                            })
+                          }}
+                        >
+                          <Plus size={13} />
+                          Apply to Bills
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {!cloudSync.userId ? (
+                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                    Sign into <strong>Cloud Sync</strong> in <strong>Settings</strong> first to generate your private Gmail webhook URL so incoming utility bills sync automatically across your PC &amp; phone.
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                        Only emails matching your Gmail filter label (<code>JARVIS-Bills</code>) are forwarded here.
+                      </span>
+                      <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                        {!ingestToken ? (
+                          <button
+                            type="button"
+                            className="os-btn os-btn-primary"
+                            disabled={ingestBusy}
+                            onClick={() => void refreshGmailSyncState(true)}
+                          >
+                            Generate Webhook Token
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="mini-ctrl-btn"
+                              onClick={() => copyHelperText('url', webhookUrl)}
+                            >
+                              <Copy size={11} />
+                              {copiedLabel === 'url' ? 'Copied URL!' : 'Copy Webhook URL'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-ctrl-btn"
+                              onClick={() => copyHelperText('script', appsScriptSnippet)}
+                            >
+                              <Copy size={11} />
+                              {copiedLabel === 'script' ? 'Copied Script!' : 'Copy Gmail Script'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-ctrl-btn"
+                              disabled={ingestBusy}
+                              onClick={() => void refreshGmailSyncState(false)}
+                            >
+                              <RefreshCw size={11} />
+                              {ingestBusy ? 'Checking...' : 'Check Inbox'}
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {pendingInboxEmails.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ fontFamily: 'var(--font-mono)', fontSize: '10px', color: 'var(--accent-bright)' }}>
+                          PENDING FROM GMAIL ({pendingInboxEmails.length})
+                        </div>
+                        {pendingInboxEmails.map((ev) => (
+                          <div
+                            key={ev.id}
+                            className="os-subcard"
+                            style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}
+                          >
+                            <div>
+                              <div style={{ fontSize: '13px', fontWeight: 550 }}>
+                                {ev.billName} · {ev.amount !== null ? formatUsdExact(ev.amount) : 'See email'}
+                              </div>
+                              <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                                {ev.subject || ev.sender}
+                                {ev.pastDueAmount ? ` · Past Due ${formatUsdExact(ev.pastDueAmount)}` : ''}
+                                {ev.dueDate ? ` · Due ${formatShortDueDate(ev.dueDate)}` : ''}
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', gap: '6px' }}>
+                              <button
+                                type="button"
+                                className="os-btn os-btn-primary"
+                                style={{ height: '30px', padding: '0 11px' }}
+                                onClick={async () => {
+                                  applyParsedBillToTracker(ev)
+                                  const client = getSupabaseClient()
+                                  if (client) {
+                                    await markBillInboxEventStatus(client, ev.id, 'applied')
+                                    setPendingInboxEmails((prev) => prev.filter((p) => p.id !== ev.id))
+                                  }
+                                }}
+                              >
+                                Apply
+                              </button>
+                              <button
+                                type="button"
+                                className="os-btn os-btn-ghost"
+                                style={{ height: '30px', padding: '0 9px' }}
+                                onClick={async () => {
+                                  const client = getSupabaseClient()
+                                  if (client) {
+                                    await markBillInboxEventStatus(client, ev.id, 'dismissed')
+                                    setPendingInboxEmails((prev) => prev.filter((p) => p.id !== ev.id))
+                                  }
+                                }}
+                              >
+                                Dismiss
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
+                      <strong>3-Step Gmail Setup (100% private):</strong> 1) In Gmail search <code>from:(your-electric-or-water-company)</code> → <strong>Create filter</strong> → check <strong>Apply the label</strong> → create label <code>JARVIS-Bills</code>. 2) Open <code>script.google.com</code> → New Project → click <strong>Copy Gmail Script</strong> above and paste it in. 3) Click <strong>Triggers (clock icon)</strong> → run <code>syncJarvisBills</code> every 5 minutes.
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {emailSyncMsg && (
+              <div style={{ fontSize: '12px', color: 'var(--emerald)' }}>{emailSyncMsg}</div>
+            )}
+          </div>
+        )}
 
         <form
           onSubmit={handleAddBill}
@@ -789,7 +1236,10 @@ export function FinancesPage() {
                       style={{ fontSize: '13.5px', fontWeight: 550, color: 'var(--text-primary)' }}
                       onClick={() => {
                         setEditingBillId(bill.id)
+                        setEditingBillId(bill.id)
                         setEditBillAmountInput(String(activeAmount))
+                        setEditBillPastDueInput(bill.pastDueAmount ? String(bill.pastDueAmount) : '')
+                        setEditBillMinDueInput(bill.minimumDue ? String(bill.minimumDue) : '')
                       }}
                     >
                       {formatUsdExact(activeAmount)}
@@ -804,11 +1254,25 @@ export function FinancesPage() {
                           onClick: () => toggleBillPaid(bill.id),
                         },
                         {
+                          label: 'Log partial payment',
+                          icon: <Wallet size={13} />,
+                          onClick: () => {
+                            setPayingBillId(bill.id)
+                            const suggested =
+                              cycle.minimumDue > 0
+                                ? Math.min(cycle.minimumDue, cycle.remainingAmount)
+                                : cycle.remainingAmount
+                            setPartialPayInput(String(suggested || activeAmount))
+                          },
+                        },
+                        {
                           label: bill.isVariableAmount ? 'Update month statement $' : 'Edit amount',
                           icon: <Pencil size={13} />,
                           onClick: () => {
                             setEditingBillId(bill.id)
                             setEditBillAmountInput(String(activeAmount))
+                            setEditBillPastDueInput(bill.pastDueAmount ? String(bill.pastDueAmount) : '')
+                            setEditBillMinDueInput(bill.minimumDue ? String(bill.minimumDue) : '')
                           },
                         },
                         {
@@ -843,19 +1307,127 @@ export function FinancesPage() {
                   </div>
                 </div>
 
+                {((cycle.pastDueAmount > 0 && !cycle.paid) || (cycle.minimumDue > 0 && !cycle.paid)) && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    {cycle.pastDueAmount > 0 && (
+                      <span className="badge-delta negative tabular">
+                        Past due {formatUsdExact(cycle.pastDueAmount)}
+                      </span>
+                    )}
+                    {cycle.minimumDue > 0 && (
+                      <span className="badge-delta tabular">
+                        Min due {formatUsdExact(cycle.minimumDue)}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {cycle.paidAmount > 0 && !cycle.paid && activeAmount > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', color: 'var(--text-secondary)' }}>
+                      <span>Paid: {formatUsdExact(cycle.paidAmount)}</span>
+                      <span>Remaining: <strong style={{ color: 'var(--text-primary)' }}>{formatUsdExact(cycle.remainingAmount)}</strong></span>
+                    </div>
+                    <div className="progress-track" style={{ height: '5px' }}>
+                      <div
+                        className="progress-fill"
+                        style={{
+                          width: `${Math.min(100, Math.round((cycle.paidAmount / activeAmount) * 100))}%`,
+                          background: 'var(--emerald)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {isEditingAmount && (
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
                       const parsed = Number(editBillAmountInput)
+                      const parsedPast = editBillPastDueInput.trim() ? Number(editBillPastDueInput) : 0
+                      const parsedMin = editBillMinDueInput.trim() ? Number(editBillMinDueInput) : 0
                       if (!Number.isNaN(parsed) && parsed >= 0) {
                         if (bill.isVariableAmount) {
                           setBillAmountForMonth(bill.id, currentMonthKey, parsed)
                         } else {
                           updateBill(bill.id, { amount: parsed })
                         }
+                        updateBill(bill.id, {
+                          pastDueAmount: !Number.isNaN(parsedPast) && parsedPast > 0 ? parsedPast : undefined,
+                          minimumDue: !Number.isNaN(parsedMin) && parsedMin > 0 ? parsedMin : undefined,
+                        })
                       }
                       setEditingBillId(null)
+                    }}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '8px',
+                      padding: '9px',
+                      borderRadius: '10px',
+                      border: '1px solid var(--border-subtle)',
+                      background: 'rgba(255, 255, 255, 0.025)',
+                    }}
+                  >
+                    <div className="field-row-2" style={{ gap: '6px' }}>
+                      <NumberInput
+                        ariaLabel={`Update ${bill.name} amount`}
+                        min={0}
+                        step="0.01"
+                        value={editBillAmountInput}
+                        onValueChange={setEditBillAmountInput}
+                        placeholder="Total balance $"
+                      />
+                      <NumberInput
+                        ariaLabel={`Update ${bill.name} past due`}
+                        min={0}
+                        step="0.01"
+                        value={editBillPastDueInput}
+                        onValueChange={setEditBillPastDueInput}
+                        placeholder="Past due $ (optional)"
+                      />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <div style={{ flex: 1, minWidth: '110px' }}>
+                        <NumberInput
+                          ariaLabel={`Update ${bill.name} minimum due`}
+                          min={0}
+                          step="0.01"
+                          value={editBillMinDueInput}
+                          onValueChange={setEditBillMinDueInput}
+                          placeholder="Min due $ (optional)"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        className="os-btn os-btn-primary"
+                        style={{ height: '32px', padding: '0 12px' }}
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        className="os-btn os-btn-ghost"
+                        style={{ height: '32px', padding: '0 10px' }}
+                        onClick={() => setEditingBillId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {payingBillId === bill.id && (
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const payAmt = Number(partialPayInput)
+                      if (!Number.isNaN(payAmt) && payAmt > 0) {
+                        logBillPayment(bill.id, payAmt, currentMonthKey)
+                      }
+                      setPayingBillId(null)
+                      setPartialPayInput('')
                     }}
                     style={{
                       display: 'flex',
@@ -864,18 +1436,18 @@ export function FinancesPage() {
                       flexWrap: 'wrap',
                       padding: '8px',
                       borderRadius: '10px',
-                      border: '1px solid var(--border-subtle)',
-                      background: 'rgba(255, 255, 255, 0.025)',
+                      border: '1px solid rgba(52, 211, 153, 0.25)',
+                      background: 'rgba(52, 211, 153, 0.05)',
                     }}
                   >
                     <div style={{ flex: 1, minWidth: '110px' }}>
                       <NumberInput
-                        ariaLabel={`Update ${bill.name} amount`}
-                        min={0}
+                        ariaLabel={`Partial payment for ${bill.name}`}
+                        min={0.01}
                         step="0.01"
-                        value={editBillAmountInput}
-                        onValueChange={setEditBillAmountInput}
-                        placeholder="Amount $"
+                        value={partialPayInput}
+                        onValueChange={setPartialPayInput}
+                        placeholder="Payment $"
                       />
                     </div>
                     <button
@@ -883,13 +1455,13 @@ export function FinancesPage() {
                       className="os-btn os-btn-primary"
                       style={{ height: '32px', padding: '0 12px' }}
                     >
-                      Save
+                      Apply Payment
                     </button>
                     <button
                       type="button"
                       className="os-btn os-btn-ghost"
-                      style={{ height: '32px', padding: '0 10px' }}
-                      onClick={() => setEditingBillId(null)}
+                      style={{ height: '32px', padding: '0 9px' }}
+                      onClick={() => setPayingBillId(null)}
                     >
                       Cancel
                     </button>
@@ -924,7 +1496,28 @@ export function FinancesPage() {
                     </span>
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    {!cycle.paid && activeAmount > 0 && (
+                      <button
+                        type="button"
+                        className="mini-ctrl-btn"
+                        title="Log a partial payment toward this balance"
+                        onClick={() => {
+                          if (payingBillId === bill.id) {
+                            setPayingBillId(null)
+                          } else {
+                            setPayingBillId(bill.id)
+                            const suggested =
+                              cycle.minimumDue > 0
+                                ? Math.min(cycle.minimumDue, cycle.remainingAmount)
+                                : cycle.remainingAmount
+                            setPartialPayInput(String(suggested || activeAmount))
+                          }
+                        }}
+                      >
+                        Pay $
+                      </button>
+                    )}
                     <button
                       type="button"
                       className={`mini-ctrl-btn ${cycle.paid ? 'active' : ''}`}

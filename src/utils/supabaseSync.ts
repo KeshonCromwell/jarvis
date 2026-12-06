@@ -180,3 +180,110 @@ export function subscribeToCloudState(
     void client.removeChannel(channel)
   }
 }
+
+export interface BillInboxEvent {
+  id: string
+  sender: string
+  subject: string
+  billName: string
+  category: string
+  amount: number | null
+  pastDueAmount: number | null
+  minimumDue: number | null
+  dueDate: string | null
+  snippet: string
+  status: 'pending' | 'applied' | 'dismissed'
+  receivedAt: string
+}
+
+function generateRandomToken(): string {
+  const bytes = new Uint8Array(18)
+  crypto.getRandomValues(bytes)
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+export async function ensureBillIngestToken(
+  client: SupabaseClient,
+  userId: string,
+  rotate = false
+): Promise<{ token: string | null; error?: string }> {
+  if (!rotate) {
+    const { data, error } = await client
+      .from('bill_ingest_keys')
+      .select('token')
+      .eq('user_id', userId)
+      .maybeSingle()
+
+    if (error) {
+      return { token: null, error: error.message }
+    }
+    if (data?.token) {
+      return { token: String(data.token) }
+    }
+  }
+
+  const nextToken = generateRandomToken()
+  const { error: upsertErr } = await client.from('bill_ingest_keys').upsert(
+    {
+      user_id: userId,
+      token: nextToken,
+    },
+    { onConflict: 'user_id' }
+  )
+
+  if (upsertErr) {
+    return { token: null, error: upsertErr.message }
+  }
+  return { token: nextToken }
+}
+
+export async function fetchPendingBillEmails(
+  client: SupabaseClient,
+  userId: string
+): Promise<{ events: BillInboxEvent[]; error?: string }> {
+  const { data, error } = await client
+    .from('bill_inbox_events')
+    .select('id, sender, subject, bill_name, category, amount, past_due_amount, minimum_due, due_date, snippet, status, received_at')
+    .eq('user_id', userId)
+    .eq('status', 'pending')
+    .order('received_at', { ascending: false })
+    .limit(20)
+
+  if (error) {
+    return { events: [], error: error.message }
+  }
+
+  const events: BillInboxEvent[] = (data ?? []).map((row) => ({
+    id: String(row.id),
+    sender: String(row.sender ?? ''),
+    subject: String(row.subject ?? ''),
+    billName: String(row.bill_name ?? 'Utility Bill'),
+    category: String(row.category ?? 'Utility'),
+    amount: row.amount !== null && row.amount !== undefined ? Number(row.amount) : null,
+    pastDueAmount:
+      row.past_due_amount !== null && row.past_due_amount !== undefined
+        ? Number(row.past_due_amount)
+        : null,
+    minimumDue:
+      row.minimum_due !== null && row.minimum_due !== undefined ? Number(row.minimum_due) : null,
+    dueDate: row.due_date ? String(row.due_date) : null,
+    snippet: String(row.snippet ?? ''),
+    status: (row.status as BillInboxEvent['status']) ?? 'pending',
+    receivedAt: String(row.received_at ?? ''),
+  }))
+
+  return { events }
+}
+
+export async function markBillInboxEventStatus(
+  client: SupabaseClient,
+  eventId: string,
+  status: 'applied' | 'dismissed'
+): Promise<{ error?: string }> {
+  const { error } = await client
+    .from('bill_inbox_events')
+    .update({ status })
+    .eq('id', eventId)
+
+  return error ? { error: error.message } : {}
+}

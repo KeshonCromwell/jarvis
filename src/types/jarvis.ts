@@ -44,11 +44,15 @@ export interface BillItem {
   name: string
   category: string
   amount: number
+  pastDueAmount?: number
+  minimumDue?: number
   dueDate: string
   frequency: 'Monthly' | 'Weekly' | 'Yearly' | 'One-Time'
   isRecurring?: boolean
   isVariableAmount?: boolean
   monthlyAmounts?: Record<string, number>
+  paidAmounts?: Record<string, number>
+  emailSenderFilter?: string
   autopay: boolean
   paidThisCycle: boolean
   paidMonths?: Record<string, boolean>

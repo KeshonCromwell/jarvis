@@ -534,6 +534,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
       id: `bill-${Date.now()}`,
       paidThisCycle: autoPaid,
       paidMonths: initialMonths,
+      paidAmounts: autoPaid ? { [currentMonthKey]: Math.max(0, bill.amount) } : {},
     }
     setState((prev) => ({
       ...prev,
@@ -580,6 +581,11 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
       ...prev,
       bills: prev.bills.map((b) => {
         if (b.id !== billId) return b
+        const alreadyPaid = b.paidAmounts?.[monthKey] ?? 0
+        const nextPaidFlag =
+          b.paidMonths && monthKey in b.paidMonths
+            ? alreadyPaid >= safeAmount && safeAmount > 0
+            : Boolean(b.autopay)
         return {
           ...b,
           // Keep bill.amount synced with the latest entered amount so future months start with this baseline
@@ -587,6 +593,54 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
           monthlyAmounts: {
             ...(b.monthlyAmounts ?? {}),
             [monthKey]: safeAmount,
+          },
+          paidMonths: {
+            ...(b.paidMonths ?? {}),
+            [monthKey]: nextPaidFlag,
+          },
+        }
+      }),
+    }))
+  }
+
+  function logBillPayment(
+    billId: string,
+    paymentAmount: number,
+    monthKey = getCurrentMonthKey()
+  ) {
+    const safePayment = Math.max(0, Math.round(paymentAmount * 100) / 100)
+    if (safePayment <= 0) return
+    const currentMonthKey = getCurrentMonthKey()
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) => {
+        if (b.id !== billId) return b
+        const total =
+          typeof b.monthlyAmounts?.[monthKey] === 'number'
+            ? Math.max(0, b.monthlyAmounts[monthKey])
+            : Math.max(0, b.amount)
+        const existingPaid = b.paidAmounts?.[monthKey] ?? 0
+        const nextPaidAmt = Math.min(
+          total > 0 ? total : existingPaid + safePayment,
+          Math.round((existingPaid + safePayment) * 100) / 100
+        )
+        const fullyPaid = total > 0 ? nextPaidAmt >= total : true
+        const nextPastDue =
+          typeof b.pastDueAmount === 'number' && b.pastDueAmount > 0
+            ? Math.max(0, Math.round((b.pastDueAmount - safePayment) * 100) / 100)
+            : b.pastDueAmount
+
+        return {
+          ...b,
+          pastDueAmount: fullyPaid ? 0 : nextPastDue,
+          paidThisCycle: monthKey === currentMonthKey ? fullyPaid : b.paidThisCycle,
+          paidAmounts: {
+            ...(b.paidAmounts ?? {}),
+            [monthKey]: nextPaidAmt,
+          },
+          paidMonths: {
+            ...(b.paidMonths ?? {}),
+            [monthKey]: fullyPaid,
           },
         }
       }),
@@ -607,9 +661,18 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
             ? Boolean(b.autopay)
             : b.paidThisCycle
         const nextPaid = !currentlyPaid
+        const cycleTotal =
+          typeof b.monthlyAmounts?.[currentMonthKey] === 'number'
+            ? Math.max(0, b.monthlyAmounts[currentMonthKey])
+            : Math.max(0, b.amount)
         return {
           ...b,
+          pastDueAmount: nextPaid ? 0 : b.pastDueAmount,
           paidThisCycle: nextPaid,
+          paidAmounts: {
+            ...(b.paidAmounts ?? {}),
+            [currentMonthKey]: nextPaid ? cycleTotal : 0,
+          },
           paidMonths: {
             ...(b.paidMonths ?? {}),
             [currentMonthKey]: nextPaid,
@@ -1375,6 +1438,7 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         addBill,
         updateBill,
         setBillAmountForMonth,
+        logBillPayment,
         toggleBillPaid,
         toggleBillMonthPaid,
         deleteBill,
