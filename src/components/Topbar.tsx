@@ -1,8 +1,9 @@
 import { useState } from 'react'
-import { Bell, Cloud, RefreshCw, Search, SlidersHorizontal, User } from 'lucide-react'
+import { Bell, Cloud, RefreshCw, Search, SlidersHorizontal } from 'lucide-react'
 import { NAV_ITEMS } from '../data/sampleData'
 import { useJarvis } from '../store/useJarvis'
 import { useAppUpdater } from '../utils/appUpdater'
+import { AvatarBadge } from './AvatarBadge'
 
 interface TopbarProps {
   isCustomizing: boolean
@@ -27,7 +28,6 @@ export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps
       : []
 
   const displayName = state.settings.operatorName.trim()
-  const initials = displayName ? displayName.slice(0, 1).toUpperCase() : ''
 
   return (
     <header className="os-topbar">
@@ -36,11 +36,15 @@ export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps
           type="button"
           className="operator-pill"
           onClick={() => setActiveSection('settings')}
-          title="Personalize your profile in Settings"
+          title="Customize your name & profile avatar in Settings"
           style={{ cursor: 'pointer' }}
         >
           <span className="operator-avatar">
-            {initials || <User size={13} />}
+            <AvatarBadge
+              avatar={state.settings.operatorAvatar}
+              name={displayName}
+              size={26}
+            />
           </span>
           <span className="operator-name">
             {displayName || 'Profile'}

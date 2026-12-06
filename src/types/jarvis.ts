@@ -282,6 +282,7 @@ export interface DashboardWidgetConfig {
 export interface JarvisSettings {
   operatorName: string
   phoneticOperatorName?: string
+  operatorAvatar?: string
   systemTitle: string
   sidebarCollapsed: boolean
   showNetWorth: boolean

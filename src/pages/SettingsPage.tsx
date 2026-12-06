@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import {
   ArrowUpRight,
   BookOpen,
+  Camera,
   Cloud,
   Cpu,
   Database,
@@ -11,9 +12,13 @@ import {
   RefreshCw,
   RotateCcw,
   Sliders,
+  Trash2,
   Upload,
   Volume2,
 } from 'lucide-react'
+import { AvatarBadge } from '../components/AvatarBadge'
+import { AvatarCropModal } from '../components/AvatarCropModal'
+import { AVATAR_PRESETS, parsePresetAvatarId } from '../utils/avatarPresets'
 import { useJarvis } from '../store/useJarvis'
 import { estimateStorageBytes } from '../store/storage'
 import { useAppUpdater } from '../utils/appUpdater'
@@ -46,9 +51,16 @@ export default function SettingsPage() {
   const [authMsg, setAuthMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
   const [authBusy, setAuthBusy] = useState(false)
   const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null)
+  const [cropImageSrc, setCropImageSrc] = useState<string | null>(null)
+  const [avatarError, setAvatarError] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const avatarInputRef = useRef<HTMLInputElement>(null)
   const testHandleRef = useRef<SpeechHandle | null>(null)
   const appUpdater = useAppUpdater()
+
+  const activePresetId = parsePresetAvatarId(state.settings.operatorAvatar)
+  const activePreset = activePresetId ? AVATAR_PRESETS.find((p) => p.id === activePresetId) : null
+  const hasCustomPhoto = Boolean(state.settings.operatorAvatar?.startsWith('data:image/'))
 
   const storageKb = (estimateStorageBytes() / 1024).toFixed(2)
   const voiceProvider = state.settings.voiceProvider ?? 'browser'
@@ -141,6 +153,25 @@ export default function SettingsPage() {
     }
   }
 
+  function handleAvatarFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0]
+    e.target.value = ''
+    if (!file) return
+    if (!file.type.startsWith('image/')) {
+      setAvatarError('Please choose an image file (JPG, PNG, or WebP).')
+      return
+    }
+    setAvatarError(null)
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setCropImageSrc(reader.result)
+      }
+    }
+    reader.onerror = () => setAvatarError('Could not read that image file.')
+    reader.readAsDataURL(file)
+  }
+
   return (
     <section>
       <div className="page-header">
@@ -163,6 +194,93 @@ export default function SettingsPage() {
           </div>
 
           <div className="form-stack">
+            <div className="os-subcard">
+              <div className="avatar-studio-head">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '12px', minWidth: 0 }}>
+                  <span className="avatar-preview-lg">
+                    <AvatarBadge
+                      avatar={state.settings.operatorAvatar}
+                      name={state.settings.operatorName}
+                      size={50}
+                    />
+                  </span>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '13px', fontWeight: 500 }}>Profile Picture</div>
+                    <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                      {hasCustomPhoto
+                        ? 'Custom photo active · Syncs across devices'
+                        : activePreset
+                          ? `${activePreset.label} — ${activePreset.motto}`
+                          : 'Upload your own photo or pick a Higher-Self emblem'}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="os-btn os-btn-primary"
+                    onClick={() => avatarInputRef.current?.click()}
+                  >
+                    <Camera size={13} />
+                    {hasCustomPhoto ? 'Change Photo' : 'Upload Photo'}
+                  </button>
+                  {(hasCustomPhoto || activePreset) && (
+                    <button
+                      type="button"
+                      className="os-btn os-btn-ghost"
+                      onClick={() => {
+                        updateSettings({ operatorAvatar: undefined })
+                        setAvatarError(null)
+                      }}
+                      title="Reset to default initials"
+                    >
+                      <Trash2 size={13} />
+                      Reset
+                    </button>
+                  )}
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    onChange={handleAvatarFileSelect}
+                    style={{ display: 'none' }}
+                  />
+                </div>
+              </div>
+
+              <div className="avatar-preset-grid" role="group" aria-label="Inspiring avatar presets">
+                {AVATAR_PRESETS.map((preset) => {
+                  const selected = activePresetId === preset.id
+                  return (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`avatar-preset-btn ${selected ? 'active' : ''}`}
+                      title={preset.motto}
+                      onClick={() => {
+                        setAvatarError(null)
+                        updateSettings({
+                          operatorAvatar: selected ? undefined : `preset:${preset.id}`,
+                        })
+                      }}
+                    >
+                      <span className="avatar-preset-thumb">
+                        <AvatarBadge avatar={`preset:${preset.id}`} size={24} />
+                      </span>
+                      <span className="avatar-preset-label">{preset.label}</span>
+                    </button>
+                  )
+                })}
+              </div>
+
+              {avatarError && (
+                <div style={{ marginTop: '8px', fontSize: '11.5px', color: 'var(--rose)' }}>
+                  {avatarError}
+                </div>
+              )}
+            </div>
+
             <div className="field-row-2">
               <div className="field-group">
                 <label htmlFor="operator-name-setting">Your Name</label>
@@ -821,6 +939,18 @@ export default function SettingsPage() {
           </div>
         )}
       </article>
+
+      {cropImageSrc && (
+        <AvatarCropModal
+          key={cropImageSrc}
+          imageSrc={cropImageSrc}
+          onCancel={() => setCropImageSrc(null)}
+          onSave={(croppedDataUrl) => {
+            updateSettings({ operatorAvatar: croppedDataUrl })
+            setCropImageSrc(null)
+          }}
+        />
+      )}
     </section>
   )
 }
