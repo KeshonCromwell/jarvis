@@ -21,7 +21,7 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  padding: 18px 12px 16px;
+  padding: 14px 12px 12px;
   background: var(--bg-rail);
   border-right: 1px solid var(--border-subtle);
   transition: width var(--transition-smooth), min-width var(--transition-smooth), padding var(--transition-smooth);
@@ -30,7 +30,7 @@
 .os-rail.collapsed {
   width: var(--sidebar-collapsed);
   min-width: var(--sidebar-collapsed);
-  padding: 18px 10px 16px;
+  padding: 14px 10px 12px;
 }
 
 .rail-header {
@@ -38,12 +38,12 @@
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 2px 4px 18px;
+  padding: 2px 4px 12px;
 }
 
 .os-rail.collapsed .rail-header {
   justify-content: center;
-  padding: 2px 0 18px;
+  padding: 2px 0 12px;
 }
 
 .brand-lockup {
@@ -121,7 +121,7 @@
 }
 
 .rail-group-label {
-  padding: 10px 10px 6px;
+  padding: 8px 10px 4px;
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: 0.14em;
@@ -132,12 +132,12 @@
 .rail-nav {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .rail-item {
   position: relative;
-  height: 39px;
+  height: 35px;
   width: 100%;
   display: flex;
   align-items: center;
@@ -202,8 +202,8 @@
 }
 
 .rail-footer {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
