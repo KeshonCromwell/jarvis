@@ -1,0 +1,1099 @@
+import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
+import { DASHBOARD_WIDGET_CATALOG, FRESH_JARVIS_STATE } from '../data/sampleData'
+import { getQuarterKey, getTodayIso, getWeekQuarterKey, getWeekStartIso } from '../utils/taskDates'
+import {
+  clearJarvisState,
+  loadJarvisState,
+  normalizeJarvisState,
+  saveJarvisState,
+} from './storage'
+import { JarvisContext } from './useJarvis'
+import type {
+  AccountTransaction,
+  BankAccount,
+  BillItem,
+  DashboardWidgetConfig,
+  FitnessProfile,
+  JarvisSettings,
+  JarvisState,
+  MealEntry,
+  NavSectionId,
+  NoteEntry,
+  NutritionTargets,
+  PriorityItem,
+  ProjectTask,
+  ProjectTaskColumn,
+  ProjectWorkspace,
+  ResponsibilityItem,
+  SavingsGoal,
+  WidgetId,
+  WidgetSize,
+  WorkoutEntry,
+  WorkoutLog,
+} from '../types/jarvis'
+
+export function JarvisProvider({ children }: { children: ReactNode }) {
+  const [state, setState] = useState<JarvisState>(() => loadJarvisState())
+
+  useEffect(() => {
+    saveJarvisState(state)
+  }, [state])
+
+  function setActiveSection(section: NavSectionId) {
+    setState((prev) => ({ ...prev, activeSection: section }))
+  }
+
+  function updateSettings(patch: Partial<JarvisSettings>) {
+    setState((prev) => ({
+      ...prev,
+      settings: { ...prev.settings, ...patch },
+    }))
+  }
+
+  function toggleWidgetVisibility(id: WidgetId) {
+    setState((prev) => ({
+      ...prev,
+      widgets: prev.widgets.map((w) => (w.id === id ? { ...w, visible: !w.visible } : w)),
+    }))
+  }
+
+  function setWidgetSize(id: WidgetId, size: WidgetSize) {
+    setState((prev) => ({
+      ...prev,
+      widgets: prev.widgets.map((w) => (w.id === id ? { ...w, size } : w)),
+    }))
+  }
+
+  function moveWidget(id: WidgetId, direction: 'up' | 'down') {
+    setState((prev) => {
+      const sorted = [...prev.widgets].sort((a, b) => a.order - b.order)
+      const index = sorted.findIndex((w) => w.id === id)
+      if (index === -1) return prev
+      const targetIndex = direction === 'up' ? index - 1 : index + 1
+      if (targetIndex < 0 || targetIndex >= sorted.length) return prev
+
+      const next = [...sorted]
+      const [moved] = next.splice(index, 1)
+      next.splice(targetIndex, 0, moved)
+
+      const reindexed: DashboardWidgetConfig[] = next.map((w, idx) => ({
+        ...w,
+        order: idx,
+      }))
+
+      return { ...prev, widgets: reindexed }
+    })
+  }
+
+  function resetWidgetLayout() {
+    setState((prev) => ({
+      ...prev,
+      widgets: FRESH_JARVIS_STATE.widgets,
+    }))
+  }
+
+  function addDashboardWidget(id: WidgetId) {
+    const meta = DASHBOARD_WIDGET_CATALOG.find((item) => item.id === id)
+    if (!meta) return
+    setState((prev) => {
+      const existing = prev.widgets.find((w) => w.id === id)
+      if (existing) {
+        return {
+          ...prev,
+          widgets: prev.widgets.map((w) =>
+            w.id === id ? { ...w, visible: true } : w
+          ),
+        }
+      }
+      const nextOrder =
+        prev.widgets.reduce((max, w) => Math.max(max, w.order), -1) + 1
+      return {
+        ...prev,
+        widgets: [
+          ...prev.widgets,
+          {
+            id: meta.id,
+            title: meta.title,
+            visible: true,
+            size: meta.defaultSize,
+            order: nextOrder,
+          },
+        ],
+      }
+    })
+  }
+
+  function removeDashboardWidget(id: WidgetId) {
+    setState((prev) => {
+      const remaining = prev.widgets
+        .filter((w) => w.id !== id)
+        .sort((a, b) => a.order - b.order)
+        .map((w, idx) => ({ ...w, order: idx }))
+      return { ...prev, widgets: remaining }
+    })
+  }
+
+  function updateAccountBalance(accountId: string, balance: number, accountLastFour?: string) {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.map((acc) =>
+        acc.id === accountId
+          ? {
+              ...acc,
+              balance: Math.max(0, balance),
+              ...(accountLastFour !== undefined ? { accountLastFour } : {}),
+              lastUpdated: 'Updated just now',
+            }
+          : acc
+      ),
+    }))
+  }
+
+  function addAccount(account: Omit<BankAccount, 'id' | 'lastUpdated'>) {
+    const newAccount: BankAccount = {
+      ...account,
+      id: `acc-${Date.now()}`,
+      lastUpdated: 'Added just now',
+    }
+    setState((prev) => ({
+      ...prev,
+      accounts: [...prev.accounts, newAccount],
+    }))
+  }
+
+  function deleteAccount(accountId: string) {
+    setState((prev) => ({
+      ...prev,
+      accounts: prev.accounts.filter((a) => a.id !== accountId),
+      transactions: prev.transactions.filter((t) => t.accountId !== accountId),
+    }))
+  }
+
+  function addTransaction(
+    tx: Omit<AccountTransaction, 'id' | 'appliedToBalance'>,
+    applyToBalance: boolean
+  ) {
+    const cleanAmount = Math.max(0, tx.amount)
+    const entry: AccountTransaction = {
+      ...tx,
+      amount: cleanAmount,
+      id: `tx-${Date.now()}`,
+      appliedToBalance: applyToBalance,
+    }
+
+    setState((prev) => {
+      const nextAccounts = applyToBalance
+        ? prev.accounts.map((acc) => {
+            if (acc.id !== tx.accountId) return acc
+            const delta = tx.direction === 'in' ? cleanAmount : -cleanAmount
+            return {
+              ...acc,
+              balance: Math.max(0, acc.balance + delta),
+              lastUpdated: 'Updated just now',
+            }
+          })
+        : prev.accounts
+
+      const nextSpending =
+        applyToBalance && tx.direction === 'out'
+          ? prev.monthlySpending + cleanAmount
+          : prev.monthlySpending
+
+      return {
+        ...prev,
+        accounts: nextAccounts,
+        monthlySpending: nextSpending,
+        transactions: [entry, ...prev.transactions],
+      }
+    })
+  }
+
+  function updateTransaction(
+    txId: string,
+    patch: Partial<Omit<AccountTransaction, 'id' | 'accountId' | 'appliedToBalance'>>
+  ) {
+    setState((prev) => {
+      const oldTx = prev.transactions.find((t) => t.id === txId)
+      if (!oldTx) return prev
+
+      const nextTx: AccountTransaction = {
+        ...oldTx,
+        ...patch,
+        amount:
+          patch.amount !== undefined ? Math.max(0, patch.amount) : oldTx.amount,
+      }
+
+      const oldDelta = oldTx.direction === 'in' ? oldTx.amount : -oldTx.amount
+      const nextDelta = nextTx.direction === 'in' ? nextTx.amount : -nextTx.amount
+      const netBalanceDiff = nextDelta - oldDelta
+
+      const nextAccounts = oldTx.appliedToBalance
+        ? prev.accounts.map((acc) =>
+            acc.id === oldTx.accountId
+              ? {
+                  ...acc,
+                  balance: Math.max(0, acc.balance + netBalanceDiff),
+                  lastUpdated: 'Updated just now',
+                }
+              : acc
+          )
+        : prev.accounts
+
+      const oldSpend = oldTx.appliedToBalance && oldTx.direction === 'out' ? oldTx.amount : 0
+      const nextSpend = oldTx.appliedToBalance && nextTx.direction === 'out' ? nextTx.amount : 0
+      const nextSpending = Math.max(0, prev.monthlySpending - oldSpend + nextSpend)
+
+      return {
+        ...prev,
+        accounts: nextAccounts,
+        monthlySpending: nextSpending,
+        transactions: prev.transactions.map((t) => (t.id === txId ? nextTx : t)),
+      }
+    })
+  }
+
+  function deleteTransaction(txId: string) {
+    setState((prev) => {
+      const target = prev.transactions.find((t) => t.id === txId)
+      if (!target) return prev
+
+      const nextAccounts = target.appliedToBalance
+        ? prev.accounts.map((acc) => {
+            if (acc.id !== target.accountId) return acc
+            const reverseDelta = target.direction === 'in' ? -target.amount : target.amount
+            return {
+              ...acc,
+              balance: Math.max(0, acc.balance + reverseDelta),
+              lastUpdated: 'Updated just now',
+            }
+          })
+        : prev.accounts
+
+      const nextSpending =
+        target.appliedToBalance && target.direction === 'out'
+          ? Math.max(0, prev.monthlySpending - target.amount)
+          : prev.monthlySpending
+
+      return {
+        ...prev,
+        accounts: nextAccounts,
+        monthlySpending: nextSpending,
+        transactions: prev.transactions.filter((t) => t.id !== txId),
+      }
+    })
+  }
+
+  function getCurrentMonthKey(): string {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  }
+
+  function addBill(bill: Omit<BillItem, 'id' | 'paidThisCycle'>) {
+    const currentMonthKey = getCurrentMonthKey()
+    const autoPaid = Boolean(bill.autopay)
+    const initialMonths: Record<string, boolean> = { ...(bill.paidMonths ?? {}) }
+    if (autoPaid) {
+      initialMonths[currentMonthKey] = true
+    }
+
+    const newBill: BillItem = {
+      ...bill,
+      isRecurring: bill.isRecurring ?? bill.frequency !== 'One-Time',
+      amount: Math.max(0, bill.amount),
+      id: `bill-${Date.now()}`,
+      paidThisCycle: autoPaid,
+      paidMonths: initialMonths,
+    }
+    setState((prev) => ({
+      ...prev,
+      bills: [...prev.bills, newBill],
+    }))
+  }
+
+  function updateBill(billId: string, patch: Partial<Omit<BillItem, 'id'>>) {
+    const currentMonthKey = getCurrentMonthKey()
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) => {
+        if (b.id !== billId) return b
+        const nextAutopay = patch.autopay !== undefined ? patch.autopay : b.autopay
+        const nextMonths = { ...(b.paidMonths ?? {}), ...(patch.paidMonths ?? {}) }
+        let nextPaidCycle = patch.paidThisCycle !== undefined ? patch.paidThisCycle : b.paidThisCycle
+        if (patch.autopay === true) {
+          nextMonths[currentMonthKey] = true
+          nextPaidCycle = true
+        }
+        return {
+          ...b,
+          ...patch,
+          autopay: nextAutopay,
+          paidThisCycle: nextPaidCycle,
+          paidMonths: nextMonths,
+          amount: patch.amount !== undefined ? Math.max(0, patch.amount) : b.amount,
+        }
+      }),
+    }))
+  }
+
+  function toggleBillPaid(billId: string) {
+    const currentMonthKey = getCurrentMonthKey()
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) => {
+        if (b.id !== billId) return b
+        const isRecurring = b.isRecurring ?? b.frequency !== 'One-Time'
+        const currentlyPaid =
+          b.paidMonths && currentMonthKey in b.paidMonths
+            ? Boolean(b.paidMonths[currentMonthKey])
+            : isRecurring
+            ? Boolean(b.autopay)
+            : b.paidThisCycle
+        const nextPaid = !currentlyPaid
+        return {
+          ...b,
+          paidThisCycle: nextPaid,
+          paidMonths: {
+            ...(b.paidMonths ?? {}),
+            [currentMonthKey]: nextPaid,
+          },
+        }
+      }),
+    }))
+  }
+
+  function toggleBillMonthPaid(billId: string, monthKey: string) {
+    const currentMonthKey = getCurrentMonthKey()
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.map((b) => {
+        if (b.id !== billId) return b
+        const isRecurring = b.isRecurring ?? b.frequency !== 'One-Time'
+        const startKey = b.dueDate ? b.dueDate.slice(0, 7) : currentMonthKey
+        const currentlyPaid =
+          b.paidMonths && monthKey in b.paidMonths
+            ? Boolean(b.paidMonths[monthKey])
+            : isRecurring && b.autopay && monthKey >= startKey && monthKey <= currentMonthKey
+        const nextVal = !currentlyPaid
+        return {
+          ...b,
+          paidThisCycle: monthKey === currentMonthKey ? nextVal : b.paidThisCycle,
+          paidMonths: {
+            ...(b.paidMonths ?? {}),
+            [monthKey]: nextVal,
+          },
+        }
+      }),
+    }))
+  }
+
+  function deleteBill(billId: string) {
+    setState((prev) => ({
+      ...prev,
+      bills: prev.bills.filter((b) => b.id !== billId),
+    }))
+  }
+
+  function updateMonthlySpending(spending: number, budget?: number) {
+    setState((prev) => ({
+      ...prev,
+      monthlySpending: Math.max(0, spending),
+      monthlyBudget: budget !== undefined ? Math.max(0, budget) : prev.monthlyBudget,
+    }))
+  }
+
+  function updateNetWorthExtras(assets: number, liabilities: number) {
+    setState((prev) => ({
+      ...prev,
+      estimatedAssetsValue: Math.max(0, assets),
+      estimatedLiabilities: Math.max(0, liabilities),
+    }))
+  }
+
+  function saveSavingsGoal(goal: Omit<SavingsGoal, 'id' | 'status'> & { id?: string }) {
+    const computedStatus: SavingsGoal['status'] =
+      goal.currentAmount >= goal.targetAmount ? 'completed' : 'active'
+
+    setState((prev) => {
+      if (goal.id) {
+        return {
+          ...prev,
+          savingsGoals: prev.savingsGoals.map((g) =>
+            g.id === goal.id
+              ? { ...g, ...goal, id: goal.id, status: computedStatus }
+              : g
+          ),
+        }
+      }
+
+      const created: SavingsGoal = {
+        ...goal,
+        id: `goal-${Date.now()}`,
+        status: computedStatus,
+      }
+      return {
+        ...prev,
+        savingsGoals: [created, ...prev.savingsGoals],
+      }
+    })
+  }
+
+  function deleteSavingsGoal(goalId: string) {
+    setState((prev) => ({
+      ...prev,
+      savingsGoals: prev.savingsGoals.filter((g) => g.id !== goalId),
+    }))
+  }
+
+  function togglePriority(priorityId: string) {
+    setState((prev) => ({
+      ...prev,
+      priorities: prev.priorities.map((p) =>
+        p.id === priorityId ? { ...p, completed: !p.completed } : p
+      ),
+    }))
+  }
+
+  function addPriority(
+    title: string,
+    domain: PriorityItem['domain'],
+    scope: PriorityItem['scope'],
+    isMajor: boolean,
+    dateIso?: string,
+    options?: {
+      weekStartIso?: string
+      quarterKey?: string
+      linkedQuarterId?: string
+      linkedWeekId?: string
+    }
+  ) {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    const localToday = getTodayIso()
+    const targetDateIso = scope === 'daily' ? dateIso ?? localToday : undefined
+    const targetWeekStart =
+      scope === 'weekly'
+        ? options?.weekStartIso ?? getWeekStartIso(dateIso ?? localToday)
+        : targetDateIso
+          ? getWeekStartIso(targetDateIso)
+          : undefined
+    const targetQuarterKey =
+      options?.quarterKey ??
+      (targetWeekStart
+        ? getWeekQuarterKey(targetWeekStart)
+        : getQuarterKey(localToday))
+
+    const item: PriorityItem = {
+      id: `p-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title: trimmed,
+      domain,
+      scope,
+      isMajor,
+      completed: false,
+      dateIso: targetDateIso,
+      weekStartIso: scope === 'weekly' ? targetWeekStart : undefined,
+      quarterKey: targetQuarterKey,
+      linkedQuarterId: options?.linkedQuarterId,
+      linkedWeekId: options?.linkedWeekId,
+      dueLabel: scope === 'weekly' ? 'Weekly focus' : undefined,
+    }
+    setState((prev) => ({
+      ...prev,
+      priorities: [...prev.priorities, item],
+    }))
+  }
+
+  function updatePriority(
+    priorityId: string,
+    patch: Partial<Omit<PriorityItem, 'id'>>
+  ) {
+    setState((prev) => ({
+      ...prev,
+      priorities: prev.priorities.map((p) =>
+        p.id === priorityId ? { ...p, ...patch } : p
+      ),
+    }))
+  }
+
+  function deletePriority(priorityId: string) {
+    setState((prev) => ({
+      ...prev,
+      priorities: prev.priorities.filter((p) => p.id !== priorityId),
+    }))
+  }
+
+  function markResponsibilityReviewed(id: string) {
+    setState((prev) => ({
+      ...prev,
+      responsibilities: prev.responsibilities.map((r) =>
+        r.id === id
+          ? { ...r, status: r.status === 'reviewed' ? 'upcoming' : 'reviewed' }
+          : r
+      ),
+    }))
+  }
+
+  function addResponsibility(item: Omit<ResponsibilityItem, 'id'>) {
+    setState((prev) => ({
+      ...prev,
+      responsibilities: [
+        ...prev.responsibilities,
+        { ...item, id: `resp-${Date.now()}` },
+      ],
+    }))
+  }
+
+  function deleteResponsibility(id: string) {
+    setState((prev) => ({
+      ...prev,
+      responsibilities: prev.responsibilities.filter((r) => r.id !== id),
+    }))
+  }
+
+  function addNote(note: Omit<NoteEntry, 'id' | 'updatedAt'>): string {
+    const id = `note-${Date.now()}`
+    setState((prev) => ({
+      ...prev,
+      notes: [
+        { ...note, id, updatedAt: 'Just now' },
+        ...prev.notes,
+      ],
+    }))
+    return id
+  }
+
+  function updateNote(
+    id: string,
+    patch: Partial<Omit<NoteEntry, 'id' | 'updatedAt'>>
+  ) {
+    setState((prev) => ({
+      ...prev,
+      notes: prev.notes.map((n) =>
+        n.id === id ? { ...n, ...patch, updatedAt: 'Saved just now' } : n
+      ),
+    }))
+  }
+
+  function deleteNote(id: string) {
+    setState((prev) => ({
+      ...prev,
+      notes: prev.notes.filter((n) => n.id !== id),
+    }))
+  }
+
+  function addProject(
+    project: Omit<
+      ProjectWorkspace,
+      'id' | 'boardTasks' | 'milestones' | 'projectNotes' | 'links'
+    >
+  ): string {
+    const id = `proj-${Date.now()}`
+    const created: ProjectWorkspace = {
+      ...project,
+      id,
+      boardTasks: [],
+      milestones: [],
+      projectNotes: [],
+      links: [],
+    }
+    setState((prev) => ({
+      ...prev,
+      projects: [created, ...prev.projects],
+    }))
+    return id
+  }
+
+  function updateProject(id: string, patch: Partial<Omit<ProjectWorkspace, 'id'>>) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) => (p.id === id ? { ...p, ...patch } : p)),
+    }))
+  }
+
+  function updateProjectProgress(id: string, progress: number) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === id ? { ...p, progress: Math.max(0, Math.min(100, progress)) } : p
+      ),
+    }))
+  }
+
+  function deleteProject(id: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.filter((p) => p.id !== id),
+    }))
+  }
+
+  function addProjectTask(projectId: string, title: string, column: ProjectTaskColumn) {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              boardTasks: [
+                ...p.boardTasks,
+                {
+                  id: `pt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  title: trimmed,
+                  notes: '',
+                  column,
+                },
+              ],
+            }
+          : p
+      ),
+    }))
+  }
+
+  function updateProjectTask(
+    projectId: string,
+    taskId: string,
+    patch: Partial<Omit<ProjectTask, 'id'>>
+  ) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              boardTasks: p.boardTasks.map((t) =>
+                t.id === taskId ? { ...t, ...patch } : t
+              ),
+            }
+          : p
+      ),
+    }))
+  }
+
+  function moveProjectTask(projectId: string, taskId: string, column: ProjectTaskColumn) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              boardTasks: p.boardTasks.map((t) =>
+                t.id === taskId ? { ...t, column } : t
+              ),
+            }
+          : p
+      ),
+    }))
+  }
+
+  function deleteProjectTask(projectId: string, taskId: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? { ...p, boardTasks: p.boardTasks.filter((t) => t.id !== taskId) }
+          : p
+      ),
+    }))
+  }
+
+  function addProjectMilestone(projectId: string, title: string, targetDate?: string) {
+    const trimmed = title.trim()
+    if (!trimmed) return
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              milestones: [
+                ...p.milestones,
+                {
+                  id: `pm-${Date.now()}`,
+                  title: trimmed,
+                  targetDate: targetDate?.trim() || undefined,
+                  completed: false,
+                },
+              ],
+            }
+          : p
+      ),
+    }))
+  }
+
+  function toggleProjectMilestone(projectId: string, milestoneId: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              milestones: p.milestones.map((m) =>
+                m.id === milestoneId ? { ...m, completed: !m.completed } : m
+              ),
+            }
+          : p
+      ),
+    }))
+  }
+
+  function dismissProjectMilestone(projectId: string, milestoneId: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              milestones: p.milestones.map((m) =>
+                m.id === milestoneId ? { ...m, radarDismissed: true } : m
+              ),
+            }
+          : p
+      ),
+    }))
+  }
+
+  function deleteProjectMilestone(projectId: string, milestoneId: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? { ...p, milestones: p.milestones.filter((m) => m.id !== milestoneId) }
+          : p
+      ),
+    }))
+  }
+
+  function addProjectNote(projectId: string, title: string, content: string): string {
+    const noteId = `pn-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              projectNotes: [
+                {
+                  id: noteId,
+                  title: title.trim() || 'Untitled Page',
+                  content: content,
+                  updatedAt: 'Just now',
+                },
+                ...p.projectNotes,
+              ],
+            }
+          : p
+      ),
+    }))
+    return noteId
+  }
+
+  function updateProjectNote(
+    projectId: string,
+    noteId: string,
+    patch: { title?: string; content?: string }
+  ) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              projectNotes: p.projectNotes.map((n) =>
+                n.id === noteId
+                  ? { ...n, ...patch, updatedAt: 'Saved just now' }
+                  : n
+              ),
+            }
+          : p
+      ),
+    }))
+  }
+
+  function deleteProjectNote(projectId: string, noteId: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? { ...p, projectNotes: p.projectNotes.filter((n) => n.id !== noteId) }
+          : p
+      ),
+    }))
+  }
+
+  function addProjectLink(projectId: string, label: string, url: string) {
+    if (!label.trim() || !url.trim()) return
+    const safeUrl = url.trim().match(/^https?:\/\//i) ? url.trim() : `https://${url.trim()}`
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              links: [
+                ...p.links,
+                { id: `pl-${Date.now()}`, label: label.trim(), url: safeUrl },
+              ],
+            }
+          : p
+      ),
+    }))
+  }
+
+  function deleteProjectLink(projectId: string, linkId: string) {
+    setState((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? { ...p, links: p.links.filter((l) => l.id !== linkId) }
+          : p
+      ),
+    }))
+  }
+
+  function addEquipment(label: string) {
+    const trimmed = label.trim()
+    if (!trimmed) return
+    setState((prev) =>
+      prev.equipment.some((e) => e.toLowerCase() === trimmed.toLowerCase())
+        ? prev
+        : { ...prev, equipment: [...prev.equipment, trimmed] }
+    )
+  }
+
+  function removeEquipment(label: string) {
+    setState((prev) => ({
+      ...prev,
+      equipment: prev.equipment.filter((e) => e !== label),
+    }))
+  }
+
+  function updateFitnessProfile(patch: Partial<FitnessProfile>) {
+    setState((prev) => ({
+      ...prev,
+      fitnessProfile: { ...prev.fitnessProfile, ...patch },
+    }))
+  }
+
+  function addWeightLog(weightLbs: number, dateIso?: string) {
+    if (weightLbs <= 0) return
+    const targetIso = dateIso ?? getTodayIso()
+    setState((prev) => ({
+      ...prev,
+      fitnessProfile: { ...prev.fitnessProfile, bodyweightLbs: weightLbs },
+      weightLogs: [
+        { id: `wl-${Date.now()}`, dateIso: targetIso, weightLbs },
+        ...prev.weightLogs,
+      ],
+    }))
+  }
+
+  function deleteWeightLog(id: string) {
+    setState((prev) => ({
+      ...prev,
+      weightLogs: prev.weightLogs.filter((w) => w.id !== id),
+    }))
+  }
+
+  function addWorkout(workout: Omit<WorkoutEntry, 'id'>) {
+    setState((prev) => ({
+      ...prev,
+      workouts: [
+        ...prev.workouts,
+        { ...workout, id: `wo-${Date.now()}-${Math.random().toString(36).slice(2, 5)}` },
+      ],
+    }))
+  }
+
+  function updateWorkout(id: string, patch: Partial<Omit<WorkoutEntry, 'id'>>) {
+    setState((prev) => ({
+      ...prev,
+      workouts: prev.workouts.map((w) => (w.id === id ? { ...w, ...patch } : w)),
+    }))
+  }
+
+  function setWorkoutsSplit(workouts: Omit<WorkoutEntry, 'id'>[]) {
+    setState((prev) => ({
+      ...prev,
+      workouts: workouts.map((w, idx) => ({
+        ...w,
+        id: `wo-${Date.now()}-${idx}`,
+      })),
+    }))
+  }
+
+  function deleteWorkout(id: string) {
+    setState((prev) => ({
+      ...prev,
+      workouts: prev.workouts.filter((w) => w.id !== id),
+    }))
+  }
+
+  function addWorkoutLog(log: Omit<WorkoutLog, 'id'>) {
+    setState((prev) => ({
+      ...prev,
+      workoutLogs: [{ ...log, id: `wlog-${Date.now()}` }, ...prev.workoutLogs],
+      workouts: log.workoutId
+        ? prev.workouts.map((w) =>
+            w.id === log.workoutId ? { ...w, lastCompletedIso: log.dateIso } : w
+          )
+        : prev.workouts,
+    }))
+  }
+
+  function deleteWorkoutLog(id: string) {
+    setState((prev) => ({
+      ...prev,
+      workoutLogs: prev.workoutLogs.filter((l) => l.id !== id),
+    }))
+  }
+
+  function updateNutritionTargets(targets: NutritionTargets) {
+    setState((prev) => ({
+      ...prev,
+      nutritionTargets: targets,
+    }))
+  }
+
+  function addMeal(meal: Omit<MealEntry, 'id'>): string {
+    const id = `meal-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`
+    setState((prev) => ({
+      ...prev,
+      meals: [
+        ...prev.meals,
+        { ...meal, id, updatedAt: meal.updatedAt ?? 'Just now' },
+      ],
+    }))
+    return id
+  }
+
+  function updateMeal(id: string, patch: Partial<Omit<MealEntry, 'id'>>) {
+    setState((prev) => ({
+      ...prev,
+      meals: prev.meals.map((m) =>
+        m.id === id ? { ...m, ...patch, updatedAt: 'Updated just now' } : m
+      ),
+    }))
+  }
+
+  function deleteMeal(id: string) {
+    setState((prev) => ({
+      ...prev,
+      meals: prev.meals.filter((m) => m.id !== id),
+    }))
+  }
+
+  function updatePillarScore(pillarId: string, score: number, consistencyDays?: number) {
+    setState((prev) => ({
+      ...prev,
+      progressionPillars: prev.progressionPillars.map((p) =>
+        p.id === pillarId
+          ? {
+              ...p,
+              score: Math.max(0, Math.min(100, score)),
+              consistencyDays:
+                consistencyDays !== undefined ? Math.max(0, consistencyDays) : p.consistencyDays,
+            }
+          : p
+      ),
+    }))
+  }
+
+  function importBackupJson(rawJson: string): { ok: boolean; error?: string } {
+    try {
+      const parsed = JSON.parse(rawJson) as Partial<JarvisState>
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { ok: false, error: 'Invalid backup file format.' }
+      }
+      const restored = normalizeJarvisState(parsed)
+      saveJarvisState(restored)
+      setState(restored)
+      return { ok: true }
+    } catch {
+      return { ok: false, error: 'Could not read JSON backup file.' }
+    }
+  }
+
+  function resetAllData() {
+    const fresh = clearJarvisState()
+    setState(fresh)
+  }
+
+  return (
+    <JarvisContext.Provider
+      value={{
+        state,
+        setActiveSection,
+        updateSettings,
+        toggleWidgetVisibility,
+        setWidgetSize,
+        moveWidget,
+        resetWidgetLayout,
+        addDashboardWidget,
+        removeDashboardWidget,
+        updateAccountBalance,
+        addAccount,
+        deleteAccount,
+        addTransaction,
+        updateTransaction,
+        deleteTransaction,
+        addBill,
+        updateBill,
+        toggleBillPaid,
+        toggleBillMonthPaid,
+        deleteBill,
+        updateMonthlySpending,
+        updateNetWorthExtras,
+        saveSavingsGoal,
+        deleteSavingsGoal,
+        togglePriority,
+        addPriority,
+        updatePriority,
+        deletePriority,
+        markResponsibilityReviewed,
+        addResponsibility,
+        deleteResponsibility,
+        addNote,
+        updateNote,
+        deleteNote,
+        addProject,
+        updateProject,
+        updateProjectProgress,
+        deleteProject,
+        addProjectTask,
+        updateProjectTask,
+        moveProjectTask,
+        deleteProjectTask,
+        addProjectMilestone,
+        toggleProjectMilestone,
+        dismissProjectMilestone,
+        deleteProjectMilestone,
+        addProjectNote,
+        updateProjectNote,
+        deleteProjectNote,
+        addProjectLink,
+        deleteProjectLink,
+        addEquipment,
+        removeEquipment,
+        updateFitnessProfile,
+        addWeightLog,
+        deleteWeightLog,
+        addWorkout,
+        updateWorkout,
+        setWorkoutsSplit,
+        deleteWorkout,
+        addWorkoutLog,
+        deleteWorkoutLog,
+        updateNutritionTargets,
+        addMeal,
+        updateMeal,
+        deleteMeal,
+        updatePillarScore,
+        importBackupJson,
+        resetAllData,
+      }}
+    >
+      {children}
+    </JarvisContext.Provider>
+  )
+}
