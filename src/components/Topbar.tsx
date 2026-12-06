@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { Bell, Cloud, Search, SlidersHorizontal, User } from 'lucide-react'
+import { Bell, Cloud, RefreshCw, Search, SlidersHorizontal, User } from 'lucide-react'
 import { NAV_ITEMS } from '../data/sampleData'
 import { useJarvis } from '../store/useJarvis'
+import { useAppUpdater } from '../utils/appUpdater'
 
 interface TopbarProps {
   isCustomizing: boolean
@@ -10,6 +11,7 @@ interface TopbarProps {
 
 export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps) {
   const { state, setActiveSection, cloudSync } = useJarvis()
+  const { updateAvailable, applyUpdate } = useAppUpdater()
   const [query, setQuery] = useState('')
 
   const activeNav = NAV_ITEMS.find((item) => item.id === state.activeSection) ?? NAV_ITEMS[0]
@@ -109,6 +111,19 @@ export default function Topbar({ isCustomizing, onToggleCustomize }: TopbarProps
             </div>
           )}
         </div>
+
+        {updateAvailable && (
+          <button
+            type="button"
+            className="os-btn os-btn-primary"
+            style={{ height: '32px', padding: '0 11px', fontSize: '11.5px', gap: '6px' }}
+            onClick={() => void applyUpdate()}
+            title="A new JARVIS update is ready — click to apply immediately"
+          >
+            <RefreshCw size={13} />
+            <span>Update</span>
+          </button>
+        )}
 
         {cloudSync.configured && (
           <button

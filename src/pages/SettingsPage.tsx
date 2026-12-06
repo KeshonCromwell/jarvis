@@ -16,6 +16,7 @@ import {
 } from 'lucide-react'
 import { useJarvis } from '../store/useJarvis'
 import { estimateStorageBytes } from '../store/storage'
+import { useAppUpdater } from '../utils/appUpdater'
 import { speakWithJarvisEngine } from '../utils/jarvisSpeech'
 import type { SpeechHandle } from '../utils/jarvisSpeech'
 
@@ -44,8 +45,10 @@ export default function SettingsPage() {
   const [authPassword, setAuthPassword] = useState('')
   const [authMsg, setAuthMsg] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null)
   const [authBusy, setAuthBusy] = useState(false)
+  const [updateCheckNote, setUpdateCheckNote] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const testHandleRef = useRef<SpeechHandle | null>(null)
+  const appUpdater = useAppUpdater()
 
   const storageKb = (estimateStorageBytes() / 1024).toFixed(2)
   const voiceProvider = state.settings.voiceProvider ?? 'browser'
@@ -541,6 +544,66 @@ export default function SettingsPage() {
                   {backupStatus.text}
                 </div>
               )}
+            </div>
+
+            <div
+              className="os-subcard"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '12px',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '7px', fontSize: '13px', fontWeight: 500 }}>
+                  <span>App Updates</span>
+                  {appUpdater.updateAvailable && (
+                    <span className="badge-delta accent" style={{ fontSize: '10px' }}>
+                      Update Ready
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', marginTop: '2px' }}>
+                  {appUpdater.updateAvailable
+                    ? 'A newer version of JARVIS is live — tap Update Now to apply.'
+                    : updateCheckNote ??
+                      `Auto-updates on launch & resume${
+                        appUpdater.lastCheckedAt ? ` · Checked ${appUpdater.lastCheckedAt}` : ''
+                      }`}
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                {appUpdater.updateAvailable ? (
+                  <button
+                    type="button"
+                    className="os-btn os-btn-primary"
+                    onClick={() => void appUpdater.applyUpdate()}
+                  >
+                    <RefreshCw size={13} />
+                    Update Now
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="os-btn"
+                    disabled={appUpdater.checking}
+                    onClick={() => {
+                      setUpdateCheckNote(null)
+                      void appUpdater.checkNow().then((found) => {
+                        if (!found) {
+                          setUpdateCheckNote('Up to date · Latest version active')
+                        }
+                      })
+                    }}
+                  >
+                    <RefreshCw size={13} />
+                    {appUpdater.checking ? 'Checking...' : 'Check Updates'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div
