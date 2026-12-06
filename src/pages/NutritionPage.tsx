@@ -189,11 +189,6 @@ export default function NutritionPage() {
               NUTRITION · RECIPE BOOK · {currentCategory.eyebrow}
             </div>
             <h1>{currentCategory.label}</h1>
-            <p>
-              {categoryRecipes.length === 0
-                ? currentCategory.description
-                : `${categoryRecipes.length} ${categoryRecipes.length === 1 ? 'recipe' : 'recipes'} saved`}
-            </p>
           </div>
 
           <button
@@ -649,9 +644,6 @@ export default function NutritionPage() {
         <div>
           <div className="page-header-eyebrow">NUTRITION · RECIPE BOOK</div>
           <h1>Nutrition</h1>
-          <p>
-            Select a meal category to open its recipe book, build meals, and organize meal preps.
-          </p>
         </div>
       </div>
 

@@ -472,9 +472,6 @@ export default function TasksPage() {
             EXECUTION SYSTEM · {quarterBounds.label}
           </div>
           <h1>Tasks</h1>
-          <p>
-            Quarterly direction broken into Weekly Top 3 sprints and Daily Big 3 execution.
-          </p>
         </div>
 
         <div className="tasks-header-controls">

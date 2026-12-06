@@ -1194,9 +1194,6 @@ export default function ProjectsPage() {
         <div>
           <div className="page-header-eyebrow">PROJECTS · VENTURE WORKSPACES</div>
           <h1>Projects</h1>
-          <p>
-            Create a dedicated Notion-style workspace for any venture or idea, then click to open its board and documents.
-          </p>
         </div>
       </div>
 

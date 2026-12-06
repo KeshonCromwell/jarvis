@@ -144,9 +144,6 @@ export default function SettingsPage() {
         <div>
           <div className="page-header-eyebrow">SYSTEM PREFERENCES</div>
           <h1>Settings</h1>
-          <p>
-            Personalize your profile, dashboard behavior, and local-first storage.
-          </p>
         </div>
       </div>
 
@@ -179,7 +176,7 @@ export default function SettingsPage() {
                 <input
                   id="phonetic-name-setting"
                   value={state.settings.phoneticOperatorName ?? ''}
-                  placeholder="Optional phonetic spelling"
+                  placeholder="Optional"
                   onChange={(e) => updateSettings({ phoneticOperatorName: e.target.value })}
                 />
               </div>

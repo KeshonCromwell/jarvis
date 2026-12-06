@@ -1930,9 +1930,6 @@ export function CalendarPage() {
         <div>
           <div className="page-header-eyebrow">CALENDAR · EXECUTIVE SCHEDULE</div>
           <h1>Calendar</h1>
-          <p>
-            Hover any day for the full breakdown of Big 3 priorities, timed events, and bills.
-          </p>
         </div>
       </div>
 
@@ -2725,9 +2722,6 @@ export function NotesPage() {
         <div>
           <div className="page-header-eyebrow">NOTES & IDEAS</div>
           <h1>Notes & Ideas</h1>
-          <p>
-            Jot down quick notes on the left, then click any saved note to open a rich workspace document.
-          </p>
         </div>
       </div>
 
