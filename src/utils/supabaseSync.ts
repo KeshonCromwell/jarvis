@@ -12,8 +12,16 @@ export interface StoredSupabaseConfig {
 let cachedKey = ''
 let cachedClient: SupabaseClient | null = null
 
+function cleanSupabaseUrl(rawUrl: string): string {
+  return rawUrl
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/rest\/v1$/i, '')
+}
+
 export function getEnvSupabaseConfig(): StoredSupabaseConfig | null {
-  const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.trim() ?? ''
+  const rawUrl = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? ''
+  const url = rawUrl ? cleanSupabaseUrl(rawUrl) : ''
   const anonKey =
     (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined)?.trim() ?? ''
   if (url && anonKey) {
@@ -30,7 +38,7 @@ export function getSupabaseConfig(): (StoredSupabaseConfig & { fromEnv: boolean 
     const raw = window.localStorage.getItem(SUPABASE_CONFIG_KEY)
     if (!raw) return null
     const parsed = JSON.parse(raw) as Partial<StoredSupabaseConfig>
-    const url = parsed.url?.trim() ?? ''
+    const url = parsed.url ? cleanSupabaseUrl(parsed.url) : ''
     const anonKey = parsed.anonKey?.trim() ?? ''
     if (!url || !anonKey) return null
     return { url, anonKey, fromEnv: false }
@@ -40,7 +48,7 @@ export function getSupabaseConfig(): (StoredSupabaseConfig & { fromEnv: boolean 
 }
 
 export function saveSupabaseConfig(url: string, anonKey: string): boolean {
-  const cleanUrl = url.trim().replace(/\/+$/, '')
+  const cleanUrl = cleanSupabaseUrl(url)
   const cleanKey = anonKey.trim()
   if (!cleanUrl.startsWith('http') || cleanKey.length < 16) {
     return false
