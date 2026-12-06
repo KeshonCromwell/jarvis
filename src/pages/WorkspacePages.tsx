@@ -112,6 +112,7 @@ export function FinancesPage() {
   const {
     state,
     cloudSync,
+    updateSettings,
     addAccount,
     updateAccountBalance,
     deleteAccount,
@@ -303,6 +304,12 @@ export function FinancesPage() {
     ? parseBillEmail({ body: rawBillEmailText })
     : null
 
+  const autoApplyBills = state.settings.billAutoApply !== false
+  const watchSenderList = (state.settings.billWatchSenders ?? '')
+    .split(/[\n,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+
   async function refreshGmailSyncState(generateIfMissing = false) {
     const client = getSupabaseClient()
     if (!client || !cloudSync.userId) return
@@ -314,11 +321,61 @@ export function FinancesPage() {
         else if (keyRes.error) setEmailSyncMsg(keyRes.error)
       }
       const inboxRes = await fetchPendingBillEmails(client, cloudSync.userId)
-      if (!inboxRes.error) setPendingInboxEmails(inboxRes.events)
+      if (!inboxRes.error) {
+        if (autoApplyBills && inboxRes.events.length > 0) {
+          let appliedCount = 0
+          for (const ev of inboxRes.events) {
+            applyParsedBillToTracker(ev)
+            await markBillInboxEventStatus(client, ev.id, 'applied')
+            appliedCount++
+          }
+          setPendingInboxEmails([])
+          if (appliedCount > 0) {
+            setEmailSyncMsg(
+              `Synced ${appliedCount} incoming bill ${appliedCount === 1 ? 'update' : 'updates'} automatically from Gmail.`
+            )
+          }
+        } else {
+          setPendingInboxEmails(inboxRes.events)
+        }
+      }
     } finally {
       setIngestBusy(false)
     }
   }
+
+  useEffect(() => {
+    const uid = cloudSync.userId
+    const client = getSupabaseClient()
+    if (!uid || !client) return
+    let active = true
+    void (async () => {
+      const keyRes = await ensureBillIngestToken(client, uid)
+      if (!active) return
+      if (keyRes.token) setIngestToken(keyRes.token)
+
+      const inboxRes = await fetchPendingBillEmails(client, uid)
+      if (!active || inboxRes.error) return
+      if (autoApplyBills && inboxRes.events.length > 0) {
+        for (const ev of inboxRes.events) {
+          applyParsedBillToTracker(ev)
+          await markBillInboxEventStatus(client, ev.id, 'applied')
+        }
+        setPendingInboxEmails([])
+        setEmailSyncMsg(
+          `Synced ${inboxRes.events.length} incoming bill ${
+            inboxRes.events.length === 1 ? 'update' : 'updates'
+          } automatically from Gmail.`
+        )
+      } else {
+        setPendingInboxEmails(inboxRes.events)
+      }
+    })()
+    return () => {
+      active = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cloudSync.userId])
 
   function applyParsedBillToTracker(data: {
     billName: string
@@ -392,26 +449,38 @@ export function FinancesPage() {
     ? `${webhookOrigin}/api/inbound-bill?token=${ingestToken}`
     : `${webhookOrigin}/api/inbound-bill?token=YOUR_TOKEN`
 
+  const gmailSearchQuery =
+    watchSenderList.length > 0
+      ? `(${watchSenderList.map((s) => `from:${s}`).join(' OR ')}) newer_than:7d`
+      : 'label:JARVIS-Bills newer_than:7d'
+
   const appsScriptSnippet = `function syncJarvisBills() {
-  var label = GmailApp.getUserLabelByName('JARVIS-Bills');
-  if (!label) return;
   var webhookUrl = '${webhookUrl}';
-  var threads = label.getThreads(0, 15);
+  var props = PropertiesService.getScriptProperties();
+  var threads = GmailApp.search('${gmailSearchQuery.replace(/'/g, "\\'")}', 0, 20);
   for (var i = 0; i < threads.length; i++) {
     var msgs = threads[i].getMessages();
     for (var j = 0; j < msgs.length; j++) {
       var m = msgs[j];
-      if (!m.isUnread()) continue;
-      UrlFetchApp.fetch(webhookUrl, {
+      var msgKey = 'sent_' + m.getId();
+      if (props.getProperty(msgKey)) continue;
+      var res = UrlFetchApp.fetch(webhookUrl, {
         method: 'post',
         contentType: 'application/json',
+        muteHttpExceptions: true,
         payload: JSON.stringify({
           from: m.getFrom(),
           subject: m.getSubject(),
-          body: m.getPlainBody()
+          body: m.getPlainBody(),
+          html: m.getBody()
         })
       });
-      m.markRead();
+      var code = res.getResponseCode();
+      if (code >= 200 && code < 300) {
+        props.setProperty(msgKey, '1');
+      } else {
+        throw new Error('HTTP ' + code + ': ' + res.getContentText());
+      }
     }
   }
 }`
@@ -849,10 +918,37 @@ export function FinancesPage() {
                   </div>
                 ) : (
                   <>
+                    <div className="field-group">
+                      <label htmlFor="bill-watch-senders">
+                        Company Emails or Domains to Watch (no Gmail filter needed)
+                      </label>
+                      <input
+                        id="bill-watch-senders"
+                        value={state.settings.billWatchSenders ?? ''}
+                        onChange={(e) => updateSettings({ billWatchSenders: e.target.value })}
+                        placeholder="e.g. billing@electric.com, water.city.gov, duke-energy.com"
+                      />
+                    </div>
+
                     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
-                        Only emails matching your Gmail filter label (<code>JARVIS-Bills</code>) are forwarded here.
-                      </span>
+                      <label
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '7px',
+                          fontSize: '12px',
+                          color: 'var(--text-secondary)',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={autoApplyBills}
+                          onChange={(e) => updateSettings({ billAutoApply: e.target.checked })}
+                          style={{ accentColor: 'var(--accent)' }}
+                        />
+                        Auto-update matching bills automatically on Finances
+                      </label>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                         {!ingestToken ? (
                           <button
@@ -861,18 +957,10 @@ export function FinancesPage() {
                             disabled={ingestBusy}
                             onClick={() => void refreshGmailSyncState(true)}
                           >
-                            Generate Webhook Token
+                            Connect Gmail Sync
                           </button>
                         ) : (
                           <>
-                            <button
-                              type="button"
-                              className="mini-ctrl-btn"
-                              onClick={() => copyHelperText('url', webhookUrl)}
-                            >
-                              <Copy size={11} />
-                              {copiedLabel === 'url' ? 'Copied URL!' : 'Copy Webhook URL'}
-                            </button>
                             <button
                               type="button"
                               className="mini-ctrl-btn"
@@ -884,11 +972,19 @@ export function FinancesPage() {
                             <button
                               type="button"
                               className="mini-ctrl-btn"
+                              onClick={() => copyHelperText('url', webhookUrl)}
+                            >
+                              <Copy size={11} />
+                              {copiedLabel === 'url' ? 'Copied Link!' : 'Copy Webhook Link'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-ctrl-btn"
                               disabled={ingestBusy}
                               onClick={() => void refreshGmailSyncState(false)}
                             >
                               <RefreshCw size={11} />
-                              {ingestBusy ? 'Checking...' : 'Check Inbox'}
+                              {ingestBusy ? 'Checking...' : 'Check Now'}
                             </button>
                           </>
                         )}
@@ -953,7 +1049,7 @@ export function FinancesPage() {
                     )}
 
                     <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.55 }}>
-                      <strong>3-Step Gmail Setup (100% private):</strong> 1) In Gmail search <code>from:(your-electric-or-water-company)</code> → <strong>Create filter</strong> → check <strong>Apply the label</strong> → create label <code>JARVIS-Bills</code>. 2) Open <code>script.google.com</code> → New Project → click <strong>Copy Gmail Script</strong> above and paste it in. 3) Click <strong>Triggers (clock icon)</strong> → run <code>syncJarvisBills</code> every 5 minutes.
+                      <strong>How it works:</strong> Type your utility company emails/domains above (no Gmail filters or unread marking needed — notices without a dollar balance like storm alerts are skipped automatically). Click <strong>Copy Gmail Script</strong>, paste into <code>script.google.com</code> → <strong>Save</strong> → <strong>Run</strong>. Your existing 5-minute trigger keeps Finances updated automatically.
                     </div>
                   </>
                 )}

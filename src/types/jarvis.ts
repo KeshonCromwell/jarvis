@@ -289,6 +289,8 @@ export interface JarvisSettings {
   operatorName: string
   phoneticOperatorName?: string
   operatorAvatar?: string
+  billWatchSenders?: string
+  billAutoApply?: boolean
   systemTitle: string
   sidebarCollapsed: boolean
   showNetWorth: boolean
