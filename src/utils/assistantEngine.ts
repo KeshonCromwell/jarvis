@@ -786,6 +786,45 @@ function classifyTaskDepth(prompt: string): 'deep' | 'fast' {
 
 type ProviderKey = 'gemini' | 'groq' | 'openrouter' | 'openai' | 'ollama'
 
+let cachedGeminiModel: { keySuffix: string; model: string } | null = null
+
+async function discoverGeminiGenerateModels(apiKey: string): Promise<string[]> {
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`
+    )
+    if (!res.ok) return []
+    const json = (await res.json()) as {
+      models?: Array<{
+        name?: string
+        supportedGenerationMethods?: string[]
+      }>
+    }
+    const excluded = /(embedding|imagen|veo|tts|audio|lyria|robotics|computer-use|aqa|bisect)/i
+    const valid = (json.models ?? [])
+      .filter(
+        (m) =>
+          m.name &&
+          !excluded.test(m.name) &&
+          Array.isArray(m.supportedGenerationMethods) &&
+          m.supportedGenerationMethods.includes('generateContent')
+      )
+      .map((m) => String(m.name).replace(/^models\//, ''))
+      .filter((name) => /^gemini-/i.test(name))
+
+    // Prefer newest flash chat models first, then pro, reverse-sorted by version string
+    valid.sort((a, b) => {
+      const aFlash = /flash/i.test(a) && !/lite/i.test(a) ? 0 : /flash/i.test(a) ? 1 : 2
+      const bFlash = /flash/i.test(b) && !/lite/i.test(b) ? 0 : /flash/i.test(b) ? 1 : 2
+      if (aFlash !== bFlash) return aFlash - bFlash
+      return b.localeCompare(a, undefined, { numeric: true })
+    })
+    return valid.slice(0, 6)
+  } catch {
+    return []
+  }
+}
+
 async function callSingleProvider(
   provider: ProviderKey,
   opts: {
@@ -799,13 +838,28 @@ async function callSingleProvider(
   const { systemPrompt, history, prompt, state, deep } = opts
 
   if (provider === 'gemini' && state.settings.geminiApiKey?.trim()) {
+    const apiKey = state.settings.geminiApiKey.trim()
+    const keySuffix = apiKey.slice(-6)
     const customModel = state.settings.geminiModel?.trim()
-    const candidateModels = customModel ? [customModel] : ['gemini-2.5-flash', 'gemini-2.0-flash']
+    const queue: string[] = []
+    const pushCandidate = (m?: string) => {
+      const cleaned = m?.trim().replace(/^models\//, '')
+      if (cleaned && !queue.includes(cleaned)) queue.push(cleaned)
+    }
 
+    if (cachedGeminiModel?.keySuffix === keySuffix && !customModel) {
+      pushCandidate(cachedGeminiModel.model)
+    }
+    if (customModel) pushCandidate(customModel)
+    pushCandidate('gemini-3.8-flash')
+    pushCandidate('gemini-2.5-flash')
+
+    let discovered = false
     let lastGeminiErr = ''
-    for (const model of candidateModels) {
+    for (let i = 0; i < queue.length; i++) {
+      const model = queue[i]
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(state.settings.geminiApiKey.trim())}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -826,8 +880,21 @@ async function callSingleProvider(
         const errJson = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
         const detail = errJson?.error?.message?.trim()
         lastGeminiErr = detail ? `Gemini HTTP ${res.status}: ${detail}` : `Gemini HTTP ${res.status}`
-        // Only try alternate Gemini model on model-not-found / quota / overload errors
-        if (res.status === 404 || res.status === 429 || res.status === 503) {
+
+        if (res.status === 404) {
+          // Extract suggested replacement model if Google mentions one (e.g. "use models/gemini-3.8-flash")
+          const suggestedMatch = detail?.match(/use\s+models\/([a-z0-9._-]+)/i)
+          if (suggestedMatch?.[1]) {
+            pushCandidate(suggestedMatch[1])
+          }
+          if (!discovered) {
+            discovered = true
+            const listed = await discoverGeminiGenerateModels(apiKey)
+            for (const m of listed) pushCandidate(m)
+          }
+          continue
+        }
+        if (res.status === 429 || res.status === 503) {
           continue
         }
         throw new Error(lastGeminiErr)
@@ -836,7 +903,10 @@ async function callSingleProvider(
         candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
       }
       const rawReply = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
-      if (rawReply) return { rawReply, label: `Gemini (${model})` }
+      if (rawReply) {
+        cachedGeminiModel = { keySuffix, model }
+        return { rawReply, label: `Gemini (${model})` }
+      }
     }
     if (lastGeminiErr) throw new Error(lastGeminiErr)
   }

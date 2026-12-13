@@ -18,7 +18,8 @@ export async function POST(request: Request): Promise<Response> {
 
     const geminiKey = process.env.GEMINI_API_KEY?.trim()
     if (geminiKey) {
-      const model = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash'
+      const configured = process.env.GEMINI_MODEL?.trim()
+      const geminiModels = configured ? [configured, 'gemini-3.8-flash'] : ['gemini-3.8-flash', 'gemini-2.5-flash']
       const contents = [
         ...history.map((m) => ({
           role: m.role === 'assistant' ? 'model' : 'user',
@@ -27,26 +28,28 @@ export async function POST(request: Request): Promise<Response> {
         { role: 'user', parts: [{ text: prompt }] },
       ]
 
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents,
-            generationConfig: { temperature: 0.65, maxOutputTokens: 700 },
-          }),
-        }
-      )
+      for (const model of geminiModels) {
+        const res = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents,
+              generationConfig: { temperature: 0.65, maxOutputTokens: 700 },
+            }),
+          }
+        )
 
-      if (res.ok) {
-        const json = (await res.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
-        }
-        const reply = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
-        if (reply) {
-          return Response.json({ ok: true, reply, provider: `Gemini (${model})` })
+        if (res.ok) {
+          const json = (await res.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+          }
+          const reply = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+          if (reply) {
+            return Response.json({ ok: true, reply, provider: `Gemini (${model})` })
+          }
         }
       }
     }

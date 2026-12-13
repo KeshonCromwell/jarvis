@@ -545,7 +545,7 @@ export default function SettingsPage() {
                         id="ensemble-gemini-key"
                         type="password"
                         value={state.settings.geminiApiKey ?? ''}
-                        placeholder="AIza... (Free Gemini 2.5 Flash/Pro)"
+                        placeholder="AIza... (Free Gemini 3.8 Flash / Pro)"
                         onChange={(e) => updateSettings({ geminiApiKey: e.target.value })}
                       />
                     </div>
@@ -615,8 +615,8 @@ export default function SettingsPage() {
                     <label htmlFor="gemini-model">Gemini Model</label>
                     <input
                       id="gemini-model"
-                      value={state.settings.geminiModel ?? 'gemini-2.5-flash'}
-                      placeholder="gemini-2.5-flash"
+                      value={state.settings.geminiModel ?? 'gemini-3.8-flash'}
+                      placeholder="gemini-3.8-flash"
                       onChange={(e) => updateSettings({ geminiModel: e.target.value })}
                     />
                   </div>
