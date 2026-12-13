@@ -602,28 +602,60 @@ async function tryDirectOsAndHudExecution(
     }
   }
 
-  // 6. Casual Bill Addition ("Hey I have a bill due Dec 22 for $540")
-  const casualBillMatch = raw.match(
-    /(?:i\s+have\s+(?:a|an)\s+([a-z0-9\s&.-]*?)\s*bill|add\s+(?:a\s+)?([a-z0-9\s&.-]*?)\s*bill)\s+(?:due\s+(?:on\s+)?([a-z0-9,/-]+(?:\s+\d{1,2})?)\s+)?(?:for|of|at)\s+\$?(\d+(?:\.\d{1,2})?)(?:\s+due\s+(?:on\s+)?([a-z0-9,/-]+(?:\s+\d{1,2})?))?/i
-  )
-  if (casualBillMatch) {
-    const billName = (casualBillMatch[1] || casualBillMatch[2] || 'Utility Bill').trim() || 'Utility Bill'
-    const amt = Number(casualBillMatch[4])
-    const dateRaw = casualBillMatch[3] || casualBillMatch[5] || todayIso
-    const dueIso = parseNaturalDateToIso(dateRaw, todayIso)
+  // 6. Natural Bill Addition ("add a bill for Netflix $15", "add PSE bill 540 due Dec 22", "I have a $85 water bill", etc.)
+  const wantsAddBill =
+    /\b(?:add|create|put|track|set|record|log|have|got)\b[\s\S]*\bbill\b/i.test(raw) &&
+    !/\b(?:what|which|how much|owe|remaining|pay|paid|delete|remove|edit|show)\b/i.test(q)
+
+  if (wantsAddBill) {
+    const duePhraseMatch = raw.match(
+      /\b(?:due|by|on)\s+(?:on\s+)?((?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:\s*,?\s*20\d{2})?|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}(?:\/\d{2,4})?|tomorrow|today)\b/i
+    )
+    const strippedForAmount = duePhraseMatch ? raw.replace(duePhraseMatch[0], ' ') : raw
+    const amtMatch =
+      strippedForAmount.match(/\$\s*(\d+(?:,\d{3})*(?:\.\d{1,2})?)/) ??
+      strippedForAmount.match(/\b(\d+(?:,\d{3})*(?:\.\d{1,2})?)\b/)
+    const amt = amtMatch ? Number(amtMatch[1].replace(/,/g, '')) : 0
+    const dueIso = parseNaturalDateToIso(duePhraseMatch?.[1] || todayIso, todayIso)
+
+    const cleanedName = strippedForAmount
+      .replace(amtMatch ? amtMatch[0] : '', ' ')
+      .replace(
+        /\b(?:can you|could you|please|hey|jarvis|i have|i got|i need to|add|create|put|track|set|record|log|new|monthly|recurring|utility|bill|to my bills|to finances|on my finances|amount|for|of|at|is|due|a|an|the|my)\b/gi,
+        ' '
+      )
+      .replace(/\s+/g, ' ')
+      .trim()
+
     if (amt > 0) {
+      const billName = cleanedName || 'Utility Bill'
       actions.addBill({
         name: billName,
         amount: amt,
         dueDate: dueIso,
-        category: /(pse|electric|power|water|gas|sewer|utility)/i.test(billName) ? 'Utility' : 'Other',
+        category: /(pse|electric|power|water|gas|sewer|utility|puget)/i.test(raw)
+          ? 'Utility'
+          : /(netflix|spotify|hulu|apple|icloud|subscription|prime)/i.test(raw)
+            ? 'Subscription'
+            : /(rent|mortgage|apartment|lease)/i.test(raw)
+              ? 'Rent / Housing'
+              : /(internet|comcast|xfinity|verizon|t-mobile|att|at&t|phone)/i.test(raw)
+                ? 'Phone / Internet'
+                : 'Other',
         frequency: 'Monthly',
         isRecurring: true,
         autopay: false,
       })
       return {
-        reply: `Added "${billName}" for $${amt.toLocaleString()} due ${formatShortDue(dueIso)} to Finances and Calendar automatically, ${address}.`,
+        reply: `Added "${billName}" for $${amt.toLocaleString()} due ${formatShortDue(dueIso)} to Finances and Calendar, ${address}.`,
         executed: [`Added bill: ${billName} ($${amt})`],
+      }
+    }
+
+    if (cleanedName.length <= 2 && raw.split(/\s+/).length <= 6) {
+      return {
+        reply: `Sure, ${address} — tell me the bill name, amount, and due date (for example: "Add Puget Sound Energy bill for $540 due Dec 22").`,
+        executed: [],
       }
     }
   }
