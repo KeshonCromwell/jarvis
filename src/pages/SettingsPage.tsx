@@ -440,8 +440,9 @@ export default function SettingsPage() {
               <div className="pill-tabs" style={{ marginBottom: '10px' }}>
                 {(
                   [
-                    { id: 'local-rules', label: 'Local Commands' },
-                    { id: 'ollama', label: 'Ollama (Free Local AI)' },
+                    { id: 'local-rules', label: 'Smart Core + Live Tools' },
+                    { id: 'gemini', label: 'Google Gemini' },
+                    { id: 'ollama', label: 'Ollama (Local AI)' },
                     { id: 'openai', label: 'OpenAI API' },
                   ] as const
                 ).map((mode) => (
@@ -458,7 +459,31 @@ export default function SettingsPage() {
 
               {llmProvider === 'local-rules' && (
                 <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  Direct command execution is active offline (priorities, workouts, equipment, expenses, calendar, notes). Switch to <strong>Ollama</strong> (free local LLM on your PC) or <strong>OpenAI</strong> to synthesize full workouts from uploaded books and studies.
+                  Intelligent command engine + live weather, interactive tactical map/routing, knowledge lookup, math, bills, priorities, and workouts active immediately. Connect <strong>Google Gemini</strong>, <strong>Ollama</strong>, or <strong>OpenAI</strong> for open-ended deep reasoning.
+                </div>
+              )}
+
+              {llmProvider === 'gemini' && (
+                <div className="field-row-2">
+                  <div className="field-group">
+                    <label htmlFor="gemini-model">Gemini Model</label>
+                    <input
+                      id="gemini-model"
+                      value={state.settings.geminiModel ?? 'gemini-2.5-flash'}
+                      placeholder="gemini-2.5-flash"
+                      onChange={(e) => updateSettings({ geminiModel: e.target.value })}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label htmlFor="gemini-key">Gemini API Key</label>
+                    <input
+                      id="gemini-key"
+                      type="password"
+                      value={state.settings.geminiApiKey ?? ''}
+                      placeholder="AIza... (stored locally)"
+                      onChange={(e) => updateSettings({ geminiApiKey: e.target.value })}
+                    />
+                  </div>
                 </div>
               )}
 

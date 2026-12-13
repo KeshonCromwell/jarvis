@@ -11,11 +11,15 @@ export default function AssistantCoreWidget() {
     state,
     setActiveSection,
     addPriority,
+    togglePriority,
     addNote,
     addEquipment,
     setWorkoutsSplit,
     addTransaction,
     addResponsibility,
+    addBill,
+    logBillPayment,
+    addProject,
   } = useJarvis()
 
   const [prompt, setPrompt] = useState('')
@@ -39,11 +43,15 @@ export default function AssistantCoreWidget() {
       actions: {
         setActiveSection,
         addPriority,
+        togglePriority,
         addNote,
         addEquipment,
         setWorkoutsSplit,
         addTransaction,
         addResponsibility,
+        addBill,
+        logBillPayment,
+        addProject,
       },
     })
 

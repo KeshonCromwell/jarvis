@@ -299,11 +299,13 @@ export interface JarvisSettings {
   elevenLabsApiKey?: string
   elevenLabsVoiceId?: string
   localTtsEndpoint?: string
-  llmProvider?: 'local-rules' | 'ollama' | 'openai'
+  llmProvider?: 'local-rules' | 'gemini' | 'ollama' | 'openai'
   ollamaUrl?: string
   ollamaModel?: string
   openaiApiKey?: string
   openaiModel?: string
+  geminiApiKey?: string
+  geminiModel?: string
 }
 
 export interface CloudSyncInfo {
