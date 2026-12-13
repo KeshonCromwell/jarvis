@@ -799,32 +799,46 @@ async function callSingleProvider(
   const { systemPrompt, history, prompt, state, deep } = opts
 
   if (provider === 'gemini' && state.settings.geminiApiKey?.trim()) {
-    const model =
-      state.settings.geminiModel?.trim() || (deep ? 'gemini-2.5-flash' : 'gemini-2.5-flash')
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(state.settings.geminiApiKey.trim())}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [
-            ...history.slice(-10).map((m) => ({
-              role: m.role === 'assistant' ? 'model' : 'user',
-              parts: [{ text: m.text }],
-            })),
-            { role: 'user', parts: [{ text: prompt }] },
-          ],
-          generationConfig: { temperature: 0.72, maxOutputTokens: 900 },
-        }),
+    const customModel = state.settings.geminiModel?.trim()
+    const candidateModels = customModel ? [customModel] : ['gemini-2.5-flash', 'gemini-2.0-flash']
+
+    let lastGeminiErr = ''
+    for (const model of candidateModels) {
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(state.settings.geminiApiKey.trim())}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [
+              ...history.slice(-10).map((m) => ({
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: m.text }],
+              })),
+              { role: 'user', parts: [{ text: prompt }] },
+            ],
+            generationConfig: { temperature: 0.72, maxOutputTokens: 900 },
+          }),
+        }
+      )
+      if (!res.ok) {
+        const errJson = (await res.json().catch(() => null)) as { error?: { message?: string } } | null
+        const detail = errJson?.error?.message?.trim()
+        lastGeminiErr = detail ? `Gemini HTTP ${res.status}: ${detail}` : `Gemini HTTP ${res.status}`
+        // Only try alternate Gemini model on model-not-found / quota / overload errors
+        if (res.status === 404 || res.status === 429 || res.status === 503) {
+          continue
+        }
+        throw new Error(lastGeminiErr)
       }
-    )
-    if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`)
-    const json = (await res.json()) as {
-      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      const json = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>
+      }
+      const rawReply = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
+      if (rawReply) return { rawReply, label: `Gemini (${model})` }
     }
-    const rawReply = json.candidates?.[0]?.content?.parts?.map((p) => p.text ?? '').join('').trim()
-    if (rawReply) return { rawReply, label: `Gemini (${model})` }
+    if (lastGeminiErr) throw new Error(lastGeminiErr)
   }
 
   if (provider === 'groq' && state.settings.groqApiKey?.trim()) {
@@ -1078,10 +1092,11 @@ export async function runJarvisCommand(opts: {
             (p) => p !== configuredProvider
           ),
         ]
-      : deep
+      : deep === 'deep'
         ? ['gemini', 'openrouter', 'groq', 'openai', 'ollama']
         : ['groq', 'gemini', 'openrouter', 'openai', 'ollama']
 
+  const providerErrors: string[] = []
   if (hasAnyClientKey) {
     for (const p of orderedProviders) {
       try {
@@ -1101,8 +1116,8 @@ export async function runJarvisCommand(opts: {
             hudEffect: parsed.hudEffect,
           }
         }
-      } catch {
-        // Seamlessly fail over to next available model in ensemble
+      } catch (err) {
+        providerErrors.push(err instanceof Error ? err.message : String(err))
       }
     }
   }
@@ -1136,6 +1151,15 @@ export async function runJarvisCommand(opts: {
     }
   } catch {
     // Proceed smoothly to local fallback
+  }
+
+  if (hasAnyClientKey && providerErrors.length > 0) {
+    const address = state.settings.operatorName?.trim() || 'sir'
+    return {
+      reply: `Your AI key is saved, ${address}, but the request failed (${providerErrors[0]}). Double-check the key or quota in Settings → J.A.R.V.I.S. Reasoning Brain.`,
+      executedActions: [],
+      providerLabel: 'Neural Core (Provider Error)',
+    }
   }
 
   const fallback = await generateOfflineFallback(prompt, state, actions, hud)
