@@ -68,7 +68,7 @@ export default function SettingsPage() {
 
   const storageKb = (estimateStorageBytes() / 1024).toFixed(2)
   const voiceProvider = state.settings.voiceProvider ?? 'browser'
-  const llmProvider = state.settings.llmProvider ?? 'local-rules'
+  const llmProvider = state.settings.llmProvider ?? 'auto'
   const researchCount = state.notes.filter(
     (n) =>
       n.category === 'Research' ||
@@ -307,14 +307,26 @@ export default function SettingsPage() {
               </div>
             </div>
 
-            <div className="field-group">
-              <label htmlFor="system-title-setting">Sidebar Subtitle</label>
-              <input
-                id="system-title-setting"
-                value={state.settings.systemTitle}
-                placeholder="Optional subtitle"
-                onChange={(e) => updateSettings({ systemTitle: e.target.value })}
-              />
+            <div className="field-row-2">
+              <div className="field-group">
+                <label htmlFor="system-title-setting">Sidebar Subtitle</label>
+                <input
+                  id="system-title-setting"
+                  value={state.settings.systemTitle}
+                  placeholder="Optional subtitle"
+                  onChange={(e) => updateSettings({ systemTitle: e.target.value })}
+                />
+              </div>
+
+              <div className="field-group">
+                <label htmlFor="home-address-setting">Home / Starting Address (for AI route planning)</label>
+                <input
+                  id="home-address-setting"
+                  value={state.settings.homeAddress ?? ''}
+                  placeholder="e.g. Auburn, WA or street address"
+                  onChange={(e) => updateSettings({ homeAddress: e.target.value })}
+                />
+              </div>
             </div>
 
             <div
@@ -502,11 +514,12 @@ export default function SettingsPage() {
               <div className="pill-tabs" style={{ marginBottom: '10px', flexWrap: 'wrap' }}>
                 {(
                   [
-                    { id: 'local-rules', label: 'Built-In + Web Research' },
-                    { id: 'gemini', label: 'Gemini (Free Key)' },
-                    { id: 'groq', label: 'Groq Llama 3.3 (Free Key)' },
-                    { id: 'ollama', label: 'Ollama (Local PC)' },
-                    { id: 'openai', label: 'OpenAI API' },
+                    { id: 'auto', label: 'Auto Ensemble (Best Free AI)' },
+                    { id: 'gemini', label: 'Gemini' },
+                    { id: 'groq', label: 'Groq' },
+                    { id: 'openrouter', label: 'OpenRouter Free' },
+                    { id: 'ollama', label: 'Ollama (Local)' },
+                    { id: 'openai', label: 'OpenAI' },
                   ] as const
                 ).map((mode) => (
                   <button
@@ -520,9 +533,79 @@ export default function SettingsPage() {
                 ))}
               </div>
 
-              {llmProvider === 'local-rules' && (
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
-                  Runs OS commands, live map/globe routing, weather, math, learned memories, and live trusted web research automatically. Select <strong>Gemini (Free Key)</strong> (aistudio.google.com/apikey) or <strong>Groq Llama 3.3 (Free Key)</strong> (console.groq.com) for full frontier conversational reasoning with zero monthly cost.
+              {(llmProvider === 'auto' || llmProvider === 'local-rules') && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                    <strong>Smart Multi-Model Router:</strong> Link any combination of your free keys below—JARVIS picks the fastest or deepest AI per task (deep reasoning, ChatGPT-style conversation, coding, OS automation, web research) and automatically fails over if one hits a limit.
+                  </div>
+                  <div className="field-row-2">
+                    <div className="field-group">
+                      <label htmlFor="ensemble-gemini-key">Gemini Key (aistudio.google.com/apikey)</label>
+                      <input
+                        id="ensemble-gemini-key"
+                        type="password"
+                        value={state.settings.geminiApiKey ?? ''}
+                        placeholder="AIza... (Free Gemini 2.5 Flash/Pro)"
+                        onChange={(e) => updateSettings({ geminiApiKey: e.target.value })}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor="ensemble-groq-key">Groq Key (console.groq.com/keys)</label>
+                      <input
+                        id="ensemble-groq-key"
+                        type="password"
+                        value={state.settings.groqApiKey ?? ''}
+                        placeholder="gsk_... (Free Llama 3.3 70B)"
+                        onChange={(e) => updateSettings({ groqApiKey: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                  <div className="field-row-2">
+                    <div className="field-group">
+                      <label htmlFor="ensemble-or-key">OpenRouter Key (openrouter.ai/keys)</label>
+                      <input
+                        id="ensemble-or-key"
+                        type="password"
+                        value={state.settings.openrouterApiKey ?? ''}
+                        placeholder="sk-or-... (Free DeepSeek R1 / Llama)"
+                        onChange={(e) => updateSettings({ openrouterApiKey: e.target.value })}
+                      />
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor="ensemble-openai-key">OpenAI Key (optional)</label>
+                      <input
+                        id="ensemble-openai-key"
+                        type="password"
+                        value={state.settings.openaiApiKey ?? ''}
+                        placeholder="sk-... (optional)"
+                        onChange={(e) => updateSettings({ openaiApiKey: e.target.value })}
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {llmProvider === 'openrouter' && (
+                <div className="field-row-2">
+                  <div className="field-group">
+                    <label htmlFor="openrouter-model">OpenRouter Model</label>
+                    <input
+                      id="openrouter-model"
+                      value={state.settings.openrouterModel ?? 'meta-llama/llama-3.3-70b-instruct:free'}
+                      placeholder="meta-llama/llama-3.3-70b-instruct:free"
+                      onChange={(e) => updateSettings({ openrouterModel: e.target.value })}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label htmlFor="openrouter-key">OpenRouter Key (openrouter.ai/keys)</label>
+                    <input
+                      id="openrouter-key"
+                      type="password"
+                      value={state.settings.openrouterApiKey ?? ''}
+                      placeholder="sk-or-... (stored locally)"
+                      onChange={(e) => updateSettings({ openrouterApiKey: e.target.value })}
+                    />
+                  </div>
                 </div>
               )}
 

@@ -64,13 +64,16 @@ export function describeWmoCode(code?: number): string {
   return WMO_LABELS[code] ?? 'Variable conditions'
 }
 
-export async function geocodeLocation(query: string): Promise<GeoPlace | null> {
+export async function geocodeLocation(
+  query: string,
+  biasNear?: { lat: number; lon: number } | null
+): Promise<GeoPlace | null> {
   const clean = query.trim()
   if (!clean) return null
 
   try {
     const omRes = await fetch(
-      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(clean)}&count=1&language=en&format=json`
+      `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(clean)}&count=6&language=en&format=json`
     )
     if (omRes.ok) {
       const omData = (await omRes.json()) as {
@@ -83,43 +86,63 @@ export async function geocodeLocation(query: string): Promise<GeoPlace | null> {
           timezone?: string
         }>
       }
-      const top = omData.results?.[0]
-      if (top) {
-        const parts = [top.name, top.admin1, top.country].filter(Boolean)
+      const list = omData.results ?? []
+      if (list.length > 0) {
+        const picked = biasNear
+          ? [...list].sort(
+              (a, b) =>
+                haversineMiles(biasNear.lat, biasNear.lon, a.latitude, a.longitude) -
+                haversineMiles(biasNear.lat, biasNear.lon, b.latitude, b.longitude)
+            )[0]
+          : list[0]
+        const parts = [picked.name, picked.admin1, picked.country].filter(Boolean)
         return {
-          name: top.name,
+          name: picked.name,
           displayName: parts.join(', '),
-          lat: top.latitude,
-          lon: top.longitude,
-          country: top.country,
-          admin1: top.admin1,
-          timezone: top.timezone,
+          lat: picked.latitude,
+          lon: picked.longitude,
+          country: picked.country,
+          admin1: picked.admin1,
+          timezone: picked.timezone,
         }
       }
     }
   } catch {
-    // Fall back to Nominatim for street-level / landmark queries
+    // Fall back to Nominatim for street-level / highway / landmark queries
   }
 
   try {
-    const nomRes = await fetch(
-      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(clean)}&format=json&limit=1`
+    const viewboxParam = biasNear
+      ? `&viewbox=${(biasNear.lon - 1.2).toFixed(2)},${(biasNear.lat + 1.2).toFixed(2)},${(biasNear.lon + 1.2).toFixed(2)},${(biasNear.lat - 1.2).toFixed(2)}&bounded=1`
+      : ''
+    let nomRes = await fetch(
+      `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(clean)}&format=json&limit=5${viewboxParam}`
     )
-    if (nomRes.ok) {
-      const items = (await nomRes.json()) as Array<{
-        display_name: string
-        lat: string
-        lon: string
-      }>
-      const first = items[0]
-      if (first) {
-        const shortName = first.display_name.split(',')[0]?.trim() || clean
-        return {
-          name: shortName,
-          displayName: first.display_name.split(',').slice(0, 3).join(',').trim(),
-          lat: Number(first.lat),
-          lon: Number(first.lon),
-        }
+    let items = nomRes.ok
+      ? ((await nomRes.json()) as Array<{ display_name: string; lat: string; lon: string }>)
+      : []
+    if (items.length === 0 && viewboxParam) {
+      nomRes = await fetch(
+        `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(clean)}&format=json&limit=5`
+      )
+      items = nomRes.ok
+        ? ((await nomRes.json()) as Array<{ display_name: string; lat: string; lon: string }>)
+        : []
+    }
+    if (items.length > 0) {
+      const picked = biasNear
+        ? [...items].sort(
+            (a, b) =>
+              haversineMiles(biasNear.lat, biasNear.lon, Number(a.lat), Number(a.lon)) -
+              haversineMiles(biasNear.lat, biasNear.lon, Number(b.lat), Number(b.lon))
+          )[0]
+        : items[0]
+      const shortName = picked.display_name.split(',')[0]?.trim() || clean
+      return {
+        name: shortName,
+        displayName: picked.display_name.split(',').slice(0, 3).join(',').trim(),
+        lat: Number(picked.lat),
+        lon: Number(picked.lon),
       }
     }
   } catch {
@@ -248,13 +271,26 @@ export function haversineMiles(lat1: number, lon1: number, lat2: number, lon2: n
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
 }
 
+export interface MediaProjection {
+  title: string
+  subtitle: string
+  query: string
+  youtubeUrl: string
+  webUrl: string
+  summary?: string
+}
+
 export async function computeNavigationRoute(
   origin: GeoPlace,
-  destination: GeoPlace
+  destination: GeoPlace,
+  via?: GeoPlace | null
 ): Promise<RouteResult> {
   try {
+    const coordStr = via
+      ? `${origin.lon},${origin.lat};${via.lon},${via.lat};${destination.lon},${destination.lat}`
+      : `${origin.lon},${origin.lat};${destination.lon},${destination.lat}`
     const res = await fetch(
-      `https://router.project-osrm.org/route/v1/driving/${origin.lon},${origin.lat};${destination.lon},${destination.lat}?overview=full&geometries=geojson`
+      `https://router.project-osrm.org/route/v1/driving/${coordStr}?overview=full&geometries=geojson`
     )
     if (res.ok) {
       const json = (await res.json()) as {
@@ -286,10 +322,16 @@ export async function computeNavigationRoute(
     destination,
     distanceMiles: dist,
     durationMinutes: Math.max(5, Math.round((dist / 52) * 60)),
-    coordinates: [
-      [origin.lat, origin.lon],
-      [destination.lat, destination.lon],
-    ],
+    coordinates: via
+      ? [
+          [origin.lat, origin.lon],
+          [via.lat, via.lon],
+          [destination.lat, destination.lon],
+        ]
+      : [
+          [origin.lat, origin.lon],
+          [destination.lat, destination.lon],
+        ],
     source: 'great-circle',
   }
 }
@@ -401,6 +443,31 @@ export async function performTrustedResearch(query: string): Promise<TrustedRese
     query: searchTerm,
     summary: findings[0].snippet,
     findings,
+  }
+}
+
+export async function searchMediaAndVideo(query: string): Promise<MediaProjection> {
+  const clean = query
+    .replace(
+      /^(?:please\s+)?(?:find|search\s+for|look\s+up|pull\s+up|play|show\s+me)\s+(?:the\s+|a\s+)?(?:youtube\s+)?(?:video|song|track|music\s+video|clip)\s*(?:where|that\s+says|about|with\s+lyrics|called|named)?\s*/i,
+      ''
+    )
+    .replace(/["'?]+$/g, '')
+    .replace(/^["']+/g, '')
+    .trim() || query.trim()
+
+  const research = await performTrustedResearch(clean).catch(() => null)
+  const top = research?.findings?.[0]
+  const refinedTerm = top?.title ? `${top.title}` : clean
+  return {
+    title: top?.title || clean,
+    subtitle: top ? `${top.source} match · YouTube & Web Lookup` : 'Live Media & Video Lookup',
+    query: refinedTerm,
+    youtubeUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(refinedTerm)}`,
+    webUrl:
+      top?.url ||
+      `https://duckduckgo.com/?q=${encodeURIComponent(`${clean} song video`)}`,
+    summary: top?.snippet,
   }
 }
 

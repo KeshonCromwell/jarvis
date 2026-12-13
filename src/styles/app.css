@@ -2381,6 +2381,140 @@
   background: rgba(255, 255, 255, 0.03);
 }
 
+/* Pure-Brain Unobstructed Whisper, Collapsible Transcript Drawer & On-Demand Projections */
+.hud-projection-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  color: rgba(148, 163, 184, 0.9);
+}
+
+.hud-media-projection {
+  margin-top: auto;
+  padding: 0 24px 8px;
+  display: flex;
+  justify-content: center;
+  z-index: 4;
+}
+
+.hud-media-card {
+  width: 100%;
+  max-width: 620px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(10, 12, 18, 0.9);
+  backdrop-filter: blur(18px);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.hud-media-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hud-media-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.hud-media-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.hud-media-summary {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(226, 232, 240, 0.85);
+}
+
+.hud-transcript-drawer {
+  position: absolute;
+  top: 56px;
+  right: 16px;
+  bottom: 126px;
+  width: min(410px, calc(100% - 32px));
+  z-index: 10;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(8, 10, 16, 0.94);
+  backdrop-filter: blur(22px);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.72);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hud-transcript-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-right: 4px;
+}
+
+.hud-whisper-strip {
+  position: relative;
+  z-index: 4;
+  max-width: min(720px, calc(100% - 24px));
+  margin: 0 auto 2px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(10, 12, 18, 0.72);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  overflow: hidden;
+  transition: border-color var(--transition-fast);
+}
+
+.hud-whisper-strip:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.hud-whisper-thinking {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #e2e8f0;
+  letter-spacing: 0.08em;
+}
+
+.hud-whisper-action {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.16);
+  border: 1px solid rgba(16, 185, 129, 0.38);
+  color: var(--emerald);
+  font-size: 10.5px;
+  font-weight: 550;
+}
+
+.hud-whisper-text {
+  font-size: 12px;
+  color: rgba(226, 232, 240, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Calendar preview grid */
 .calendar-month-grid {
   display: grid;

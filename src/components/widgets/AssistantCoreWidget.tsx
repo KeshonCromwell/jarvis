@@ -10,6 +10,7 @@ export default function AssistantCoreWidget() {
   const {
     state,
     setActiveSection,
+    updateSettings,
     addPriority,
     togglePriority,
     addNote,
@@ -43,6 +44,7 @@ export default function AssistantCoreWidget() {
       state,
       actions: {
         setActiveSection,
+        updateSettings,
         addPriority,
         togglePriority,
         addNote,

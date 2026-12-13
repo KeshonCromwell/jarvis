@@ -11,22 +11,18 @@ interface IntelligenceCoreProps {
 }
 
 // ============================================================================
-// PASS 1A: FROSTED DARK-SILVER CORE SPHERE WITH MICRO-GRAIN SHADING
+// PASS 1: INNER RADIANT NUCLEUS SPHERE
 // ============================================================================
-const CORE_SPHERE_VERT = /* glsl */ `
+const NUCLEUS_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uActivity;
 
   varying vec3 vNormalView;
   varying vec3 vViewDir;
-  varying vec3 vObjPos;
 
   void main() {
-    vec3 p = position;
-    float breathe = 1.0 + 0.015 * sin(uTime * 1.4 + p.y * 2.0) * (1.0 + uActivity * 2.0);
-    p *= breathe;
-
-    vObjPos = p;
+    float pulse = 1.0 + 0.045 * sin(uTime * 2.2) * (0.4 + uActivity * 1.6);
+    vec3 p = position * pulse;
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     vNormalView = normalize(normalMatrix * normal);
     vViewDir = normalize(-mv.xyz);
@@ -34,327 +30,218 @@ const CORE_SPHERE_VERT = /* glsl */ `
   }
 `
 
-const CORE_SPHERE_FRAG = /* glsl */ `
+const NUCLEUS_FRAG = /* glsl */ `
   uniform float uTime;
   uniform float uActivity;
 
   varying vec3 vNormalView;
   varying vec3 vViewDir;
-  varying vec3 vObjPos;
-
-  float hash3(vec3 p) {
-    p = fract(p * vec3(443.897, 441.423, 437.195));
-    p += dot(p, p.yzx + 19.19);
-    return fract((p.x + p.y) * p.z);
-  }
 
   void main() {
     vec3 N = normalize(vNormalView);
     vec3 V = normalize(vViewDir);
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
 
-    vec3 L1 = normalize(vec3(-0.6, 0.75, 0.5));
-    vec3 L2 = normalize(vec3(0.7, -0.45, 0.35));
-    float diff1 = max(dot(N, L1), 0.0);
-    float diff2 = max(dot(N, L2), 0.0);
+    float core = pow(ndotv, 1.4);
+    float rim = pow(1.0 - ndotv, 2.2);
+    float shimmer = 0.92 + 0.08 * sin(uTime * 4.0);
 
-    float fresnel = pow(1.0 - ndotv, 2.3);
-    float grain = hash3(floor(vObjPos * 95.0 + vec3(uTime * 0.25)));
+    vec3 innerCol = vec3(0.86, 0.91, 0.97) * (0.28 + uActivity * 0.48) * core;
+    vec3 rimCol = vec3(0.72, 0.86, 0.98) * (0.45 + uActivity * 0.55) * rim;
+    float alpha = clamp((core * 0.58 + rim * 0.72) * shimmer, 0.0, 0.92);
 
-    float shade = 0.09 + diff1 * 0.42 + diff2 * 0.22 + fresnel * 0.62;
-    shade *= mix(0.76, 1.24, grain);
-    shade += uActivity * 0.14 * fresnel;
-
-    gl_FragColor = vec4(vec3(shade), 0.94);
+    gl_FragColor = vec4(innerCol + rimCol, alpha);
   }
 `
 
 // ============================================================================
-// PASS 1B: 18,000 MICRO-GRAIN STIPPLED FROSTED PARTICLES ON & AROUND CORE
+// PASS 2: AUDIO-REACTIVE HOLOGRAPHIC GEODESIC WIREFRAME SHELL
 // ============================================================================
-const GRAIN_VERT = /* glsl */ `
+const LATTICE_VERT = /* glsl */ `
+  uniform float uTime;
+  uniform float uActivity;
+
+  varying float vEnergy;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+
+  void main() {
+    vec3 p = position;
+    float harmonic =
+      sin(p.x * 5.2 + uTime * 2.3) *
+      cos(p.y * 4.8 - uTime * 1.9) *
+      sin(p.z * 5.0 + uTime * 1.6);
+
+    float disp = harmonic * (0.014 + uActivity * 0.105);
+    p += normalize(p) * disp;
+
+    vEnergy = clamp(abs(harmonic) * (0.45 + uActivity * 1.15), 0.0, 1.0);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    vNormalView = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mv.xyz);
+    gl_Position = projectionMatrix * mv;
+  }
+`
+
+const LATTICE_FRAG = /* glsl */ `
+  uniform float uActivity;
+
+  varying float vEnergy;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+
+  void main() {
+    vec3 N = normalize(vNormalView);
+    vec3 V = normalize(vViewDir);
+    float fresnel = pow(1.0 - clamp(abs(dot(N, V)), 0.0, 1.0), 1.3);
+
+    vec3 baseCol = mix(vec3(0.68, 0.76, 0.86), vec3(0.96, 0.99, 1.0), vEnergy);
+    float alpha = (0.16 + fresnel * 0.34 + vEnergy * 0.24) * (0.75 + uActivity * 0.55);
+    gl_FragColor = vec4(baseCol, clamp(alpha, 0.0, 0.78));
+  }
+`
+
+// ============================================================================
+// PASS 3: FINE QUANTUM STARDUST NODES ORBITING SPHERE
+// ============================================================================
+const NODES_VERT = /* glsl */ `
   uniform float uTime;
   uniform float uActivity;
   uniform vec2 uPointer;
 
   attribute float aSeed;
-  attribute float aKind;
-
-  varying float vBright;
-
-  void main() {
-    vec3 pos = position;
-    // uTime is already smoothly dt-integrated in JS, preventing sudden phase snaps!
-    float t = uTime * 0.52;
-
-    float swirl = t * (0.35 + aKind * 0.55) + aSeed * 6.2831;
-    float wave = sin(pos.x * 3.8 + swirl) * cos(pos.y * 3.4 - swirl * 0.8);
-
-    float radialPush = mix(0.025, 0.22, aKind) * (0.65 + uActivity * 1.4) * wave;
-    pos += normalize(pos + 0.0001) * radialPush;
-
-    float jet = pow(max(0.0, sin(pos.x * 2.2 + t * 0.9) * cos(pos.z * 2.1 - t * 0.7)), 4.0);
-    pos += normalize(pos + 0.0001) * (jet * (0.14 + uActivity * 0.55) * aKind);
-
-    pos.x += uPointer.x * 0.08 * aKind;
-    pos.y += uPointer.y * 0.08 * aKind;
-
-    vec4 mv = modelViewMatrix * vec4(pos, 1.0);
-    gl_Position = projectionMatrix * mv;
-
-    float dist = max(1.2, -mv.z);
-    vBright = mix(0.32, 0.95, fract(aSeed * 17.3 + uTime * 0.12)) * (0.65 + uActivity * 0.45);
-    float ptSize = mix(1.5, 2.7, aSeed) * (1.0 + uActivity * 0.25);
-    gl_PointSize = clamp((ptSize * 5.2) / dist, 1.0, 4.5);
-  }
-`
-
-const GRAIN_FRAG = /* glsl */ `
-  varying float vBright;
-
-  void main() {
-    vec2 uv = gl_PointCoord - vec2(0.5);
-    float d = length(uv);
-    if (d > 0.5) discard;
-
-    float alpha = smoothstep(0.5, 0.05, d) * vBright;
-    gl_FragColor = vec4(vec3(0.96), alpha);
-  }
-`
-
-// ============================================================================
-// PASS 1C: ORGANIC SHATTERED SILK / SPIKE WAVE SHELLS ERUPTING OUTWARD
-// ============================================================================
-const SPIKE_SHELL_VERT = /* glsl */ `
-  uniform float uTime;
-  uniform float uActivity;
-  uniform float uLayerOffset;
-
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying float vDisplacement;
-  varying float vSeed;
-
-  float sharpRidges(vec3 p, float t) {
-    float a = sin(p.x * 2.8 + t * 1.1) * cos(p.y * 2.4 - t * 0.85);
-    float b = sin(p.z * 3.1 + t * 0.95) * cos(p.x * 2.6 + p.y * 1.9 + t * 0.7);
-    float c = sin((p.x - p.z) * 2.2 - t * 1.25);
-    float raw = a * 0.55 + b * 0.45 + c * 0.3;
-    return sign(raw) * pow(abs(raw), 1.65);
-  }
-
-  void main() {
-    vec3 p = position;
-    float t = uTime * 0.72 + uLayerOffset * 2.4;
-
-    float ridge1 = sharpRidges(p * 1.15, t);
-    float ridge2 = sharpRidges(p.yzx * 1.65 + vec3(0.7), -t * 0.85);
-    float spikeMask = pow(max(0.0, sin(p.x * 1.9 + t * 0.75) * sin(p.y * 2.1 - t * 0.65) * cos(p.z * 1.8 + t * 0.55)), 2.2);
-
-    float breath = 0.85 + 0.15 * sin(uTime * 1.15);
-    float amp = (0.3 + uActivity * 0.45) * breath;
-    float disp = (ridge1 * 0.65 + ridge2 * 0.35) * amp + spikeMask * (0.34 + uActivity * 0.68) * breath;
-
-    disp = max(-0.04, disp);
-    vDisplacement = disp;
-    vSeed = fract(sin(dot(position, vec3(12.9898, 78.233, 37.719))) * 43758.5453);
-
-    vec3 displaced = p + normal * disp;
-    vec4 mv = modelViewMatrix * vec4(displaced, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mv.xyz);
-
-    gl_Position = projectionMatrix * mv;
-  }
-`
-
-const SPIKE_SHELL_FRAG = /* glsl */ `
-  uniform float uActivity;
-
-  varying vec3 vNormalView;
-  varying vec3 vViewDir;
-  varying float vDisplacement;
-  varying float vSeed;
-
-  void main() {
-    float lift = smoothstep(0.045, 0.27, vDisplacement);
-    if (lift < 0.02) discard;
-
-    vec3 N = normalize(vNormalView);
-    vec3 V = normalize(vViewDir);
-    float ndotv = abs(dot(N, V));
-    float fresnel = pow(1.0 - ndotv, 1.7);
-
-    float stipple = mix(0.75, 1.15, vSeed);
-    float alpha = lift * (0.2 + fresnel * 0.58) * (0.82 + uActivity * 0.35);
-    float luma = (0.68 + fresnel * 0.55 + lift * 0.32) * stipple;
-
-    gl_FragColor = vec4(vec3(luma), clamp(alpha, 0.0, 0.88));
-  }
-`
-
-// ============================================================================
-// PASS 1D: FROSTED PARTICLE-STREAM ORBITS (NO GENERIC 1PX FLAT LINES)
-// Varied density dust arcs with undulating wave flares & travelling knots
-// ============================================================================
-const ORBIT_STREAM_VERT = /* glsl */ `
-  uniform float uTime;
-  uniform float uActivity;
-  uniform float uOrbitPhase;
-
-  attribute float aAngle;
-  attribute float aJitter;
-  attribute float aSize;
-
   varying float vAlpha;
 
   void main() {
     vec3 p = position;
-    float t = uTime * 0.58 + uOrbitPhase;
-
-    // Travelling bright filament packets & wispy dispersion spread around the arc
-    float packet = pow(0.5 + 0.5 * sin(aAngle * 2.0 - t * 1.1 + uOrbitPhase), 2.4);
-    float microRipple = sin(aAngle * 7.0 + t * 1.4) * cos(aAngle * 3.0 - t * 0.9);
-
-    float scatterAmp = (0.012 + packet * 0.055) * (0.85 + uActivity * 1.45);
-    vec3 radial = normalize(vec3(p.x, p.y, 0.0001));
-    p += radial * (aJitter * scatterAmp + microRipple * 0.025 * (0.4 + uActivity));
-    p.z += aJitter * (0.014 + packet * 0.04) * (0.8 + uActivity * 1.2);
+    float t = uTime * 0.65;
+    float wave = sin(p.x * 4.1 + t + aSeed * 6.283) * cos(p.y * 3.7 - t * 0.8);
+    p += normalize(p + 0.0001) * wave * (0.025 + uActivity * 0.14);
+    p.x += uPointer.x * 0.04;
+    p.y += uPointer.y * 0.04;
 
     vec4 mv = modelViewMatrix * vec4(p, 1.0);
     gl_Position = projectionMatrix * mv;
 
-    float dist = max(1.2, -mv.z);
-    vAlpha = (0.12 + packet * 0.65) * (0.65 + uActivity * 0.48) * smoothstep(1.15, 0.0, abs(aJitter));
-    gl_PointSize = clamp((aSize * (1.0 + packet * 1.25) * 4.8) / dist, 0.9, 4.6);
+    float dist = max(1.4, -mv.z);
+    float twinkle = 0.55 + 0.45 * sin(uTime * 2.4 + aSeed * 31.4);
+    vAlpha = twinkle * (0.38 + uActivity * 0.52);
+    gl_PointSize = clamp(((1.35 + aSeed * 1.45) * 4.8) / dist, 1.0, 3.8);
   }
 `
 
-const ORBIT_STREAM_FRAG = /* glsl */ `
+const NODES_FRAG = /* glsl */ `
   varying float vAlpha;
 
   void main() {
     vec2 uv = gl_PointCoord - vec2(0.5);
     float d = length(uv);
     if (d > 0.5) discard;
-    float falloff = exp(-d * d * 14.0);
-    gl_FragColor = vec4(vec3(0.95), falloff * vAlpha);
+    float a = smoothstep(0.5, 0.05, d) * vAlpha;
+    gl_FragColor = vec4(vec3(0.90, 0.95, 1.0), a);
   }
 `
 
 // ============================================================================
-// PASS 2: POST-PROCESSING CHROMATIC DISPERSION (NO GREEN — ICE CYAN / BLUE / VIOLET / SILVER / WARM AMBER-RED)
+// PASS 4: CLEAN FINAL COMPOSITE WITH GENTLE HOLOGRAPHIC HALO
 // ============================================================================
-const PRISM_POST_VERT = /* glsl */ `
+const COMPOSITE_VERT = /* glsl */ `
   varying vec2 vUv;
   void main() {
     vUv = uv;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    gl_Position = vec4(position.xy, 0.0, 1.0);
   }
 `
 
-const PRISM_POST_FRAG = /* glsl */ `
+const COMPOSITE_FRAG = /* glsl */ `
   uniform sampler2D tScene;
   uniform vec2 uResolution;
-  uniform float uTime;
   uniform float uActivity;
 
   varying vec2 vUv;
 
   void main() {
-    vec2 px = 1.0 / uResolution;
-    vec2 centered = vUv - vec2(0.5);
-    float rDist = length(centered);
-    vec2 radialDir = normalize(centered + 0.00001);
-    vec2 tangentDir = vec2(-radialDir.y, radialDir.x);
-
     vec4 base = texture2D(tScene, vUv);
+    vec2 px = 1.0 / max(uResolution, vec2(1.0));
 
-    float lumN = texture2D(tScene, vUv + vec2(0.0, px.y * 2.0)).r;
-    float lumS = texture2D(tScene, vUv - vec2(0.0, px.y * 2.0)).r;
-    float lumE = texture2D(tScene, vUv + vec2(px.x * 2.0, 0.0)).r;
-    float lumW = texture2D(tScene, vUv - vec2(px.x * 2.0, 0.0)).r;
-    float edge = clamp(abs(lumN - lumS) + abs(lumE - lumW), 0.0, 1.5);
+    vec4 halo = vec4(0.0);
+    float r = 2.6 + uActivity * 2.4;
+    halo += texture2D(tScene, vUv + vec2(-r, 0.0) * px) * 0.18;
+    halo += texture2D(tScene, vUv + vec2(r, 0.0) * px) * 0.18;
+    halo += texture2D(tScene, vUv + vec2(0.0, -r) * px) * 0.18;
+    halo += texture2D(tScene, vUv + vec2(0.0, r) * px) * 0.18;
+    halo += texture2D(tScene, vUv + vec2(-r, -r) * px * 0.7) * 0.07;
+    halo += texture2D(tScene, vUv + vec2(r, r) * px * 0.7) * 0.07;
+    halo += texture2D(tScene, vUv + vec2(-r, r) * px * 0.7) * 0.07;
+    halo += texture2D(tScene, vUv + vec2(r, -r) * px * 0.7) * 0.07;
 
-    float angleShift = sin(atan(centered.y, centered.x) * 3.0 + uTime * 1.2) * 0.55 + 0.45;
-    float outerMask = smoothstep(0.08, 0.34, rDist);
-    float abScale = (2.6 + uActivity * 7.2) * (0.28 + outerMask * 1.35) * (0.4 + edge * 1.45) * (0.7 + angleShift * 0.6);
-
-    // Split warm champagne-pearl & cool steel-moonlight edges cleanly for living optical refraction
-    vec2 offsetWarm = (radialDir * 1.1 + tangentDir * 0.45) * px * abScale;
-    vec2 offsetCool = (-radialDir * 1.15 - tangentDir * 0.4) * px * abScale;
-
-    float warmSample = texture2D(tScene, vUv + offsetWarm).r;
-    float midSample = base.r;
-    float coolSample = texture2D(tScene, vUv + offsetCool).b;
-
-    vec3 prismColor = vec3(0.0);
-    prismColor += vec3(1.0, 0.84, 0.72) * max(0.0, warmSample - midSample * 0.6);
-    prismColor += vec3(0.72, 0.85, 1.0) * max(0.0, coolSample - midSample * 0.6);
-    prismColor += vec3(0.98, 0.98, 1.0) * midSample;
-
-    vec3 color = mix(base.rgb, prismColor, clamp(0.5 + outerMask * 0.5 + edge * 0.38, 0.0, 1.0));
-
-    // Soft optical platinum bloom around crests
-    vec3 bloom = vec3(0.0);
-    float bRad = 4.2 + uActivity * 2.6;
-    bloom += texture2D(tScene, vUv + vec2(bRad, 0.0) * px).rgb;
-    bloom += texture2D(tScene, vUv - vec2(bRad, 0.0) * px).rgb;
-    bloom += texture2D(tScene, vUv + vec2(0.0, bRad) * px).rgb;
-    bloom += texture2D(tScene, vUv - vec2(0.0, bRad) * px).rgb;
-    bloom *= 0.25;
-
-    color += bloom * (0.24 + uActivity * 0.18);
-
-    // Match the app's exact neutral Zinc-950 (#09090b) dark canvas seamlessly
-    vec3 zincBg = vec3(0.0353, 0.0353, 0.0431);
-    color = max(zincBg, zincBg + max(vec3(0.0), color - 0.014));
-    gl_FragColor = vec4(color, 1.0);
+    vec3 combined = base.rgb + halo.rgb * (0.28 + uActivity * 0.34);
+    float alpha = clamp(max(base.a, halo.a * 0.55), 0.0, 1.0);
+    gl_FragColor = vec4(combined, alpha);
   }
 `
 
-function createParticleOrbitStream(
-  rx: number,
-  ry: number,
-  pointCount: number,
-  orbitPhase: number,
-  uniforms: { uTime: { value: number }; uActivity: { value: number }; uOrbitPhase: { value: number } }
-): THREE.Points {
-  const pos = new Float32Array(pointCount * 3)
-  const angles = new Float32Array(pointCount)
-  const jitters = new Float32Array(pointCount)
-  const sizes = new Float32Array(pointCount)
-
-  for (let i = 0; i < pointCount; i++) {
-    const angle = (i / pointCount) * Math.PI * 2 + (Math.random() - 0.5) * 0.015
-    pos[i * 3] = Math.cos(angle) * rx
-    pos[i * 3 + 1] = Math.sin(angle) * ry
-    pos[i * 3 + 2] = 0
-
-    angles[i] = angle
-    // Tight frosted band with scattered outer dust (gaussian-like spread)
-    jitters[i] = (Math.random() + Math.random() + Math.random() - 1.5) * 0.75
-    sizes[i] = 0.75 + Math.random() * 1.15
+function buildSegmentedRing(
+  innerR: number,
+  outerR: number,
+  arcs: Array<{ start: number; length: number }>,
+  opacity: number,
+  colorHex = 0xdbeafe
+): THREE.Group {
+  const group = new THREE.Group()
+  for (const arc of arcs) {
+    const geo = new THREE.RingGeometry(innerR, outerR, 64, 1, arc.start, arc.length)
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    group.add(new THREE.Mesh(geo, mat))
   }
+  return group
+}
 
+function buildRadialTicksRing(radius: number, count: number, length: number, opacity: number): THREE.LineSegments {
+  const pts: number[] = []
+  for (let i = 0; i < count; i++) {
+    const theta = (i / count) * Math.PI * 2
+    const inner = radius
+    const outer = radius + (i % 4 === 0 ? length * 1.65 : length)
+    pts.push(
+      Math.cos(theta) * inner,
+      Math.sin(theta) * inner,
+      0,
+      Math.cos(theta) * outer,
+      Math.sin(theta) * outer,
+      0
+    )
+  }
   const geo = new THREE.BufferGeometry()
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
-  geo.setAttribute('aAngle', new THREE.BufferAttribute(angles, 1))
-  geo.setAttribute('aJitter', new THREE.BufferAttribute(jitters, 1))
-  geo.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1))
-
-  uniforms.uOrbitPhase.value = orbitPhase
-
-  const mat = new THREE.ShaderMaterial({
-    vertexShader: ORBIT_STREAM_VERT,
-    fragmentShader: ORBIT_STREAM_FRAG,
-    uniforms,
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3))
+  const mat = new THREE.LineBasicMaterial({
+    color: 0xcbd5e1,
     transparent: true,
+    opacity,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
   })
+  return new THREE.LineSegments(geo, mat)
+}
 
-  return new THREE.Points(geo, mat)
+function disposeGroup(group: THREE.Object3D) {
+  group.traverse((obj) => {
+    if ('geometry' in obj && obj.geometry instanceof THREE.BufferGeometry) {
+      obj.geometry.dispose()
+    }
+    if ('material' in obj) {
+      const m = obj.material
+      if (Array.isArray(m)) m.forEach((x) => x.dispose())
+      else if (m instanceof THREE.Material) m.dispose()
+    }
+  })
 }
 
 export default function IntelligenceCore({
@@ -379,32 +266,32 @@ export default function IntelligenceCore({
     const mount = mountRef.current
     if (!mount) return
 
-    const initW = Math.max(200, mount.clientWidth || 900)
-    const initH = Math.max(200, mount.clientHeight || 600)
+    const initW = mount.clientWidth || 720
+    const initH = mount.clientHeight || 520
     const dpr = Math.min(window.devicePixelRatio || 1, 2)
 
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(36, initW / initH, 0.1, 100)
+    camera.position.set(0, 0.05, 5.45)
+
     const renderer = new THREE.WebGLRenderer({
-      alpha: false,
       antialias: true,
+      alpha: true,
       powerPreference: 'high-performance',
     })
     renderer.setPixelRatio(dpr)
     renderer.setSize(initW, initH)
-    renderer.setClearColor(0x000000, 1)
+    renderer.setClearColor(0x000000, 0)
     mount.appendChild(renderer.domElement)
 
-    const scene = new THREE.Scene()
-    scene.background = new THREE.Color(0x000000)
-    const camera = new THREE.PerspectiveCamera(40, initW / initH, 0.1, 100)
-    camera.position.set(0, 0, 5.1)
-
     const renderTarget = new THREE.WebGLRenderTarget(
-      Math.floor(initW * dpr),
-      Math.floor(initH * dpr),
+      Math.max(1, Math.floor(initW * dpr)),
+      Math.max(1, Math.floor(initH * dpr)),
       {
         minFilter: THREE.LinearFilter,
         magFilter: THREE.LinearFilter,
         format: THREE.RGBAFormat,
+        type: THREE.UnsignedByteType,
       }
     )
 
@@ -413,134 +300,165 @@ export default function IntelligenceCore({
     const postUniforms = {
       tScene: { value: renderTarget.texture },
       uResolution: { value: new THREE.Vector2(initW * dpr, initH * dpr) },
-      uTime: { value: 0 },
-      uActivity: { value: 0.15 },
+      uActivity: { value: 0.16 },
     }
     const postGeo = new THREE.PlaneGeometry(2, 2)
     const postMat = new THREE.ShaderMaterial({
-      vertexShader: PRISM_POST_VERT,
-      fragmentShader: PRISM_POST_FRAG,
+      vertexShader: COMPOSITE_VERT,
+      fragmentShader: COMPOSITE_FRAG,
       uniforms: postUniforms,
-      depthTest: false,
-      depthWrite: false,
+      transparent: true,
     })
-    const postQuad = new THREE.Mesh(postGeo, postMat)
-    postScene.add(postQuad)
+    postScene.add(new THREE.Mesh(postGeo, postMat))
 
     const rootGroup = new THREE.Group()
     scene.add(rootGroup)
 
-    // 1. Frosted Dark-Silver Inner Core
-    const coreGeo = new THREE.SphereGeometry(0.8, 96, 96)
-    const coreUniforms = {
+    // 1. Inner Pulsing Energy Nucleus
+    const nucleusGeo = new THREE.SphereGeometry(0.56, 48, 36)
+    const nucleusUniforms = {
       uTime: { value: 0 },
-      uActivity: { value: 0.15 },
+      uActivity: { value: 0.16 },
     }
-    const coreMat = new THREE.ShaderMaterial({
-      vertexShader: CORE_SPHERE_VERT,
-      fragmentShader: CORE_SPHERE_FRAG,
-      uniforms: coreUniforms,
+    const nucleusMat = new THREE.ShaderMaterial({
+      vertexShader: NUCLEUS_VERT,
+      fragmentShader: NUCLEUS_FRAG,
+      uniforms: nucleusUniforms,
       transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     })
-    const coreMesh = new THREE.Mesh(coreGeo, coreMat)
-    rootGroup.add(coreMesh)
+    const nucleusMesh = new THREE.Mesh(nucleusGeo, nucleusMat)
+    rootGroup.add(nucleusMesh)
 
-    // 2. 18,000 Frosted Silver Micro-Grain Dust Points
-    const grainCount = 18000
-    const grainPos = new Float32Array(grainCount * 3)
-    const grainSeed = new Float32Array(grainCount)
-    const grainKind = new Float32Array(grainCount)
-
-    for (let i = 0; i < grainCount; i++) {
-      const isDust = i > grainCount * 0.72
-      const r = isDust ? 0.84 + Math.random() * 0.34 : 0.77 + Math.random() * 0.07
-      const theta = i * 2.399963229728653 + (Math.random() - 0.5) * 0.28
-      const u = 1 - 2 * ((i + Math.random()) / grainCount)
-      const phi = Math.acos(Math.max(-1, Math.min(1, u)))
-
-      grainPos[i * 3] = r * Math.sin(phi) * Math.cos(theta)
-      grainPos[i * 3 + 1] = r * Math.cos(phi)
-      grainPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta)
-      grainSeed[i] = Math.random()
-      grainKind[i] = isDust ? 1.0 : 0.0
-    }
-
-    const grainGeo = new THREE.BufferGeometry()
-    grainGeo.setAttribute('position', new THREE.BufferAttribute(grainPos, 3))
-    grainGeo.setAttribute('aSeed', new THREE.BufferAttribute(grainSeed, 1))
-    grainGeo.setAttribute('aKind', new THREE.BufferAttribute(grainKind, 1))
-
-    const grainUniforms = {
+    // 2. Crisp Holographic Geodesic Neural Lattice (wireframe + energy wave)
+    const latticeGeo = new THREE.IcosahedronGeometry(0.92, 4)
+    const latticeUniforms = {
       uTime: { value: 0 },
-      uActivity: { value: 0.15 },
+      uActivity: { value: 0.16 },
+    }
+    const latticeMat = new THREE.ShaderMaterial({
+      vertexShader: LATTICE_VERT,
+      fragmentShader: LATTICE_FRAG,
+      uniforms: latticeUniforms,
+      wireframe: true,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const latticeMesh = new THREE.Mesh(latticeGeo, latticeMat)
+    rootGroup.add(latticeMesh)
+
+    // Secondary counter-rotating geodesic wireframe
+    const innerLatticeGeo = new THREE.IcosahedronGeometry(0.73, 2)
+    const innerLatticeMat = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      wireframe: true,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    })
+    const innerLattice = new THREE.Mesh(innerLatticeGeo, innerLatticeMat)
+    rootGroup.add(innerLattice)
+
+    // 3. 4,200 Quantum Stardust Nodes
+    const nodeCount = 4200
+    const nodePos = new Float32Array(nodeCount * 3)
+    const nodeSeed = new Float32Array(nodeCount)
+    const golden = Math.PI * (3 - Math.sqrt(5))
+    for (let i = 0; i < nodeCount; i++) {
+      const y = 1 - (i / (nodeCount - 1)) * 2
+      const r = Math.sqrt(Math.max(0, 1 - y * y))
+      const theta = golden * i
+      const rad = 0.88 + (i % 7) * 0.032
+      nodePos[i * 3] = Math.cos(theta) * r * rad
+      nodePos[i * 3 + 1] = y * rad
+      nodePos[i * 3 + 2] = Math.sin(theta) * r * rad
+      nodeSeed[i] = ((i * 7919) % 1000) / 1000
+    }
+    const nodesGeo = new THREE.BufferGeometry()
+    nodesGeo.setAttribute('position', new THREE.BufferAttribute(nodePos, 3))
+    nodesGeo.setAttribute('aSeed', new THREE.BufferAttribute(nodeSeed, 1))
+    const nodesUniforms = {
+      uTime: { value: 0 },
+      uActivity: { value: 0.16 },
       uPointer: { value: new THREE.Vector2(0, 0) },
     }
-    const grainMat = new THREE.ShaderMaterial({
-      vertexShader: GRAIN_VERT,
-      fragmentShader: GRAIN_FRAG,
-      uniforms: grainUniforms,
+    const nodesMat = new THREE.ShaderMaterial({
+      vertexShader: NODES_VERT,
+      fragmentShader: NODES_FRAG,
+      uniforms: nodesUniforms,
       transparent: true,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     })
-    const grainPoints = new THREE.Points(grainGeo, grainMat)
-    rootGroup.add(grainPoints)
+    const nodePoints = new THREE.Points(nodesGeo, nodesMat)
+    rootGroup.add(nodePoints)
 
-    // 3. Sculpted Organic Wave/Spike Petal Shells
-    const spikeGeo = new THREE.IcosahedronGeometry(0.84, 5)
-    const spikeUniforms1 = {
-      uTime: { value: 0 },
-      uActivity: { value: 0.15 },
-      uLayerOffset: { value: 0.0 },
-    }
-    const spikeMat1 = new THREE.ShaderMaterial({
-      vertexShader: SPIKE_SHELL_VERT,
-      fragmentShader: SPIKE_SHELL_FRAG,
-      uniforms: spikeUniforms1,
-      transparent: true,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-    const spikeMesh1 = new THREE.Mesh(spikeGeo, spikeMat1)
-    rootGroup.add(spikeMesh1)
+    // 4. Multi-Axis Gyroscope HUD Rings (Iconic Stark Orb Signature)
+    const gyroGroup = new THREE.Group()
+    rootGroup.add(gyroGroup)
 
-    const spikeUniforms2 = {
-      uTime: { value: 0 },
-      uActivity: { value: 0.15 },
-      uLayerOffset: { value: 1.75 },
-    }
-    const spikeMat2 = new THREE.ShaderMaterial({
-      vertexShader: SPIKE_SHELL_VERT,
-      fragmentShader: SPIKE_SHELL_FRAG,
-      uniforms: spikeUniforms2,
-      transparent: true,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    })
-    const spikeMesh2 = new THREE.Mesh(spikeGeo, spikeMat2)
-    spikeMesh2.rotation.set(0.9, 0.5, 0.4)
-    rootGroup.add(spikeMesh2)
+    const ringA = buildSegmentedRing(
+      1.14,
+      1.165,
+      [
+        { start: 0, length: 1.9 },
+        { start: 2.35, length: 1.4 },
+        { start: 4.15, length: 1.75 },
+      ],
+      0.52,
+      0xf1f5f9
+    )
+    ringA.rotation.set(0.55, 0.2, 0.1)
+    gyroGroup.add(ringA)
 
-    // 4. Three Granular Frosted Dust Orbit Streams (matching sphere energy!)
-    const orbitGroup = new THREE.Group()
-    rootGroup.add(orbitGroup)
+    const ringB = buildSegmentedRing(
+      1.31,
+      1.33,
+      [
+        { start: 0.4, length: 2.4 },
+        { start: 3.3, length: 2.2 },
+      ],
+      0.38,
+      0xcbd5e1
+    )
+    ringB.rotation.set(-0.62, 0.45, -0.3)
+    gyroGroup.add(ringB)
 
-    const orbitUniforms1 = { uTime: { value: 0 }, uActivity: { value: 0.15 }, uOrbitPhase: { value: 0 } }
-    const orbit1 = createParticleOrbitStream(1.76, 1.0, 2200, 0.0, orbitUniforms1)
-    orbit1.rotation.set(0.45, 0.25, -0.48)
-    orbitGroup.add(orbit1)
+    const tickRing = buildRadialTicksRing(1.44, 72, 0.045, 0.34)
+    tickRing.rotation.set(0.28, -0.35, 0)
+    gyroGroup.add(tickRing)
 
-    const orbitUniforms2 = { uTime: { value: 0 }, uActivity: { value: 0.15 }, uOrbitPhase: { value: 2.1 } }
-    const orbit2 = createParticleOrbitStream(1.9, 1.08, 2200, 2.1, orbitUniforms2)
-    orbit2.rotation.set(-0.38, 0.42, 0.62)
-    orbitGroup.add(orbit2)
+    const ringC = buildSegmentedRing(
+      1.58,
+      1.596,
+      [
+        { start: 0.2, length: 1.2 },
+        { start: 1.8, length: 1.1 },
+        { start: 3.35, length: 1.35 },
+        { start: 5.05, length: 0.9 },
+      ],
+      0.34,
+      0xe2e8f0
+    )
+    ringC.rotation.set(1.12, -0.18, 0.4)
+    gyroGroup.add(ringC)
 
-    const orbitUniforms3 = { uTime: { value: 0 }, uActivity: { value: 0.15 }, uOrbitPhase: { value: 4.2 } }
-    const orbit3 = createParticleOrbitStream(1.62, 0.92, 1800, 4.2, orbitUniforms3)
-    orbit3.rotation.set(1.05, -0.3, 0.18)
-    orbitGroup.add(orbit3)
+    // Fine outer equatorial halo arc
+    const ringOuter = buildSegmentedRing(
+      1.78,
+      1.792,
+      [
+        { start: 0, length: Math.PI * 0.72 },
+        { start: Math.PI, length: Math.PI * 0.72 },
+      ],
+      0.24,
+      0x94a3b8
+    )
+    ringOuter.rotation.set(-0.22, 0.15, 0.2)
+    gyroGroup.add(ringOuter)
 
     const pointer = { x: 0, y: 0, targetX: 0, targetY: 0 }
     function handlePointerMove(e: PointerEvent) {
@@ -571,66 +489,56 @@ export default function IntelligenceCore({
 
       const baseTarget =
         activeMode === 'speaking'
-          ? 0.78
+          ? 0.85
           : activeMode === 'thinking'
-            ? 0.68
+            ? 0.72
             : activeMode === 'listening'
-              ? 0.55
+              ? 0.62
               : activeMode === 'typing'
-                ? 0.34
+                ? 0.36
                 : 0.16
 
-      const targetActivity = Math.max(baseTarget, liveVoice * 0.9)
-      activity += (targetActivity - activity) * 0.038
-      // Integrate flow phase smoothly via dt so speed breathes gently with zero snap/jerk
-      flowTime += dt * (0.62 + activity * 0.36)
-      elevationMix += ((elevatedRef.current ? 1 : 0) - elevationMix) * 0.045
+      const targetActivity = Math.max(baseTarget, liveVoice * 0.95)
+      activity += (targetActivity - activity) * 0.06
+      flowTime += dt * (0.68 + activity * 0.95)
+      elevationMix += ((elevatedRef.current ? 1 : 0) - elevationMix) * 0.06
 
-      pointer.x += (pointer.targetX - pointer.x) * 0.035
-      pointer.y += (pointer.targetY - pointer.y) * 0.035
+      pointer.x += (pointer.targetX - pointer.x) * 0.04
+      pointer.y += (pointer.targetY - pointer.y) * 0.04
 
-      coreUniforms.uTime.value = flowTime
-      coreUniforms.uActivity.value = activity
+      nucleusUniforms.uTime.value = flowTime
+      nucleusUniforms.uActivity.value = activity
 
-      grainUniforms.uTime.value = flowTime
-      grainUniforms.uActivity.value = activity
-      grainUniforms.uPointer.value.set(pointer.x, pointer.y)
+      latticeUniforms.uTime.value = flowTime
+      latticeUniforms.uActivity.value = activity
 
-      spikeUniforms1.uTime.value = flowTime
-      spikeUniforms1.uActivity.value = activity
-      spikeUniforms2.uTime.value = flowTime
-      spikeUniforms2.uActivity.value = activity
+      nodesUniforms.uTime.value = flowTime
+      nodesUniforms.uActivity.value = activity
+      nodesUniforms.uPointer.value.set(pointer.x, pointer.y)
 
-      orbitUniforms1.uTime.value = flowTime
-      orbitUniforms1.uActivity.value = activity
-      orbitUniforms2.uTime.value = flowTime
-      orbitUniforms2.uActivity.value = activity
-      orbitUniforms3.uTime.value = flowTime
-      orbitUniforms3.uActivity.value = activity
-
-      postUniforms.uTime.value = flowTime
       postUniforms.uActivity.value = activity
 
-      // Subtle living zero-gravity hover & breath
-      const hoverFloat = Math.sin(flowTime * 0.95) * 0.035
-      const breatheScale = 1 + Math.sin(flowTime * 1.1) * 0.022
-      rootGroup.position.y = elevationMix * 0.46 + 0.12 + hoverFloat
-      rootGroup.position.z = -elevationMix * 0.85
-      rootGroup.scale.setScalar((1 - elevationMix * 0.12) * breatheScale)
+      const breatheScale = 1 + Math.sin(flowTime * 1.4) * (0.018 + activity * 0.03)
+      rootGroup.position.y = elevationMix * 0.25 + Math.sin(flowTime * 0.9) * 0.028
+      rootGroup.scale.setScalar((1 - elevationMix * 0.08) * breatheScale)
 
-      // Smooth alive orbital rotation without sudden jumps
-      const rotRate = dt * (0.13 + activity * 0.08)
-      grainPoints.rotation.y += rotRate * 0.85
-      grainPoints.rotation.x = -pointer.y * 0.14
+      const spinRate = dt * (0.22 + activity * 0.62)
+      latticeMesh.rotation.y += spinRate * 0.75
+      latticeMesh.rotation.x += spinRate * 0.24
+      innerLattice.rotation.y -= spinRate * 0.95
+      innerLattice.rotation.z += spinRate * 0.32
+      nodePoints.rotation.y += spinRate * 0.48
 
-      spikeMesh1.rotation.y -= rotRate * 0.65
-      spikeMesh2.rotation.y += rotRate * 0.56
+      ringA.rotation.z += dt * (0.34 + activity * 0.9)
+      ringB.rotation.z -= dt * (0.28 + activity * 0.75)
+      ringB.rotation.x += dt * (0.12 + activity * 0.32)
+      tickRing.rotation.z += dt * (0.14 + activity * 0.42)
+      ringC.rotation.z += dt * (0.24 + activity * 0.68)
+      ringC.rotation.y -= dt * (0.16 + activity * 0.35)
+      ringOuter.rotation.z -= dt * (0.12 + activity * 0.28)
 
-      orbit1.rotation.z += dt * (0.095 + activity * 0.065)
-      orbit2.rotation.z -= dt * (0.082 + activity * 0.055)
-      orbit3.rotation.y += dt * (0.072 + activity * 0.048)
-      orbitGroup.rotation.x = Math.sin(flowTime * 0.28) * 0.1 - pointer.y * 0.15
-      orbitGroup.rotation.y = pointer.x * 0.18
+      gyroGroup.rotation.x = -pointer.y * 0.16
+      gyroGroup.rotation.y = pointer.x * 0.18
 
       renderer.setRenderTarget(renderTarget)
       renderer.render(scene, camera)
@@ -668,20 +576,7 @@ export default function IntelligenceCore({
       renderTarget.dispose()
       postGeo.dispose()
       postMat.dispose()
-      coreGeo.dispose()
-      coreMat.dispose()
-      grainGeo.dispose()
-      grainMat.dispose()
-      spikeGeo.dispose()
-      spikeMat1.dispose()
-      spikeMat2.dispose()
-      orbit1.geometry.dispose()
-      ;(orbit1.material as THREE.Material).dispose()
-      orbit2.geometry.dispose()
-      ;(orbit2.material as THREE.Material).dispose()
-      orbit3.geometry.dispose()
-      ;(orbit3.material as THREE.Material).dispose()
-
+      disposeGroup(rootGroup)
       renderer.dispose()
       if (renderer.domElement.parentNode === mount) {
         mount.removeChild(renderer.domElement)

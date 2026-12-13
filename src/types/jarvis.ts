@@ -297,6 +297,7 @@ export interface JarvisSettings {
   operatorName: string
   phoneticOperatorName?: string
   operatorAvatar?: string
+  homeAddress?: string
   billWatchSenders?: string
   billAutoApply?: boolean
   systemTitle: string
@@ -308,7 +309,7 @@ export interface JarvisSettings {
   elevenLabsVoiceId?: string
   openaiTtsVoice?: string
   localTtsEndpoint?: string
-  llmProvider?: 'local-rules' | 'gemini' | 'groq' | 'ollama' | 'openai'
+  llmProvider?: 'auto' | 'local-rules' | 'gemini' | 'groq' | 'openrouter' | 'ollama' | 'openai'
   ollamaUrl?: string
   ollamaModel?: string
   openaiApiKey?: string
@@ -317,6 +318,8 @@ export interface JarvisSettings {
   geminiModel?: string
   groqApiKey?: string
   groqModel?: string
+  openrouterApiKey?: string
+  openrouterModel?: string
 }
 
 export interface CloudSyncInfo {

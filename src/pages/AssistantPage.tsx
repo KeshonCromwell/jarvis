@@ -1,24 +1,18 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  Activity,
   ArrowUp,
-  Brain,
   CheckCircle2,
-  CloudSun,
-  Compass,
-  Globe,
-  Map as MapIcon,
+  ExternalLink,
+  MessageSquare,
   Mic,
   MicOff,
+  Play,
   Radio,
   RotateCcw,
   SlidersHorizontal,
-  Sparkles,
   Volume2,
   VolumeX,
-  Wallet,
   X,
-  Zap,
 } from 'lucide-react'
 import HolographicMapHud from '../components/HolographicMapHud'
 import type { HudSpatialMode } from '../components/HolographicMapHud'
@@ -28,19 +22,17 @@ import VoiceWaveform from '../components/VoiceWaveform'
 import type { VoiceWaveState } from '../components/VoiceWaveform'
 import { useJarvis } from '../store/useJarvis'
 import { runJarvisCommand } from '../utils/assistantEngine'
-import { getBillRemainingForMonth, getCurrentMonthKey } from '../utils/bills'
 import { rankJarvisVoice, speakWithJarvisEngine } from '../utils/jarvisSpeech'
 import type { SpeechHandle } from '../utils/jarvisSpeech'
-import { computeJarvisTelemetry } from '../utils/jarvisTelemetry'
 import {
   computeNavigationRoute,
   fetchWeatherForCoords,
   geocodeLocation,
   type GeoPlace,
+  type MediaProjection,
   type RouteResult,
   type WeatherTelemetry,
 } from '../utils/liveIntel'
-import { getTodayIso } from '../utils/taskDates'
 
 interface NeuralMessage {
   id: string
@@ -80,6 +72,7 @@ export default function AssistantPage() {
   const {
     state,
     setActiveSection,
+    updateSettings,
     addPriority,
     togglePriority,
     addNote,
@@ -91,29 +84,26 @@ export default function AssistantPage() {
     logBillPayment,
     addProject,
     addAiMemory,
-    deleteAiMemory,
   } = useJarvis()
 
   const [input, setInput] = useState('')
   const [messages, setMessages] = useState<NeuralMessage[]>([])
+  const [transcriptOpen, setTranscriptOpen] = useState(false)
   const [isThinking, setIsThinking] = useState(false)
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isListening, setIsListening] = useState(false)
   const [handsFreeLoop, setHandsFreeLoop] = useState(false)
-  const [memoryOpen, setMemoryOpen] = useState(false)
-  const [memoryDraft, setMemoryDraft] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('')
   const [micNote, setMicNote] = useState<string | null>(null)
 
+  // On-demand holographic projections (never shown permanently by default!)
   const [spatialMode, setSpatialMode] = useState<HudSpatialMode>('core')
   const [focusPlace, setFocusPlace] = useState<GeoPlace>(DEFAULT_PLACE)
   const [route, setRoute] = useState<RouteResult | null>(null)
   const [weather, setWeather] = useState<WeatherTelemetry | null>(null)
-  const [hudClock, setHudClock] = useState(() =>
-    new Intl.DateTimeFormat('en-US', { hour: '2-digit', minute: '2-digit', second: '2-digit' }).format(new Date())
-  )
+  const [mediaProjection, setMediaProjection] = useState<MediaProjection | null>(null)
   const [activeEngineLabel, setActiveEngineLabel] = useState<string>('NEURAL CORE')
 
   const chamberRef = useRef<HTMLElement>(null)
@@ -135,31 +125,26 @@ export default function AssistantPage() {
     handsFreeRef.current = handsFreeLoop
   }, [handsFreeLoop])
 
-  // Live HUD second clock
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setHudClock(
-        new Intl.DateTimeFormat('en-US', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        }).format(new Date())
-      )
-    }, 1000)
-    return () => window.clearInterval(id)
-  }, [])
-
-  // Bootstrap live weather immediately (default sector, upgraded silently if browser GPS resolves)
+  // Silent background weather & geolocation context for accurate answers
   useEffect(() => {
     let active = true
-    const loadInitialWeather = async (lat: number, lon: number, label: string) => {
+    const loadWx = async (lat: number, lon: number, label: string) => {
       const wx = await fetchWeatherForCoords(lat, lon, label, true)
       if (active && wx) setWeather(wx)
     }
 
-    void loadInitialWeather(DEFAULT_PLACE.lat, DEFAULT_PLACE.lon, DEFAULT_PLACE.displayName)
+    const homeAddr = state.settings.homeAddress?.trim()
+    if (homeAddr) {
+      void geocodeLocation(homeAddr).then((geo) => {
+        if (!active || !geo) return
+        setFocusPlace(geo)
+        void loadWx(geo.lat, geo.lon, geo.displayName)
+      })
+    } else {
+      void loadWx(DEFAULT_PLACE.lat, DEFAULT_PLACE.lon, DEFAULT_PLACE.displayName)
+    }
 
-    if (typeof navigator !== 'undefined' && 'geolocation' in navigator) {
+    if (!homeAddr && typeof navigator !== 'undefined' && 'geolocation' in navigator) {
       navigator.geolocation.getCurrentPosition(
         (pos) => {
           if (!active) return
@@ -170,21 +155,22 @@ export default function AssistantPage() {
             lon: pos.coords.longitude,
           }
           setFocusPlace(coordsPlace)
-          void loadInitialWeather(pos.coords.latitude, pos.coords.longitude, 'Local Sector')
+          void loadWx(pos.coords.latitude, pos.coords.longitude, 'Local Sector')
         },
         () => {},
-        { timeout: 4000, maximumAge: 600000 }
+        { timeout: 3500, maximumAge: 600000 }
       )
     }
-
     return () => {
       active = false
     }
-  }, [])
+  }, [state.settings.homeAddress])
 
   useEffect(() => {
-    streamEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, isThinking])
+    if (transcriptOpen) {
+      streamEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [messages, isThinking, transcriptOpen])
 
   const stopMicResources = useCallback(() => {
     if (silenceSubmitTimerRef.current !== null) {
@@ -304,14 +290,10 @@ export default function AssistantPage() {
         prompt: trimmed,
         history: historySnapshot,
         state,
-        hud: {
-          spatialMode,
-          focusPlace,
-          weather,
-          route,
-        },
+        hud: { spatialMode, focusPlace, weather, route },
         actions: {
           setActiveSection,
+          updateSettings,
           addPriority,
           togglePriority,
           addNote,
@@ -330,6 +312,9 @@ export default function AssistantPage() {
           if (result.hudEffect.focusPlace) setFocusPlace(result.hudEffect.focusPlace)
           if (result.hudEffect.route !== undefined) setRoute(result.hudEffect.route)
           if (result.hudEffect.weather !== undefined) setWeather(result.hudEffect.weather)
+          if (result.hudEffect.mediaProjection !== undefined) {
+            setMediaProjection(result.hudEffect.mediaProjection)
+          }
         }
         setActiveEngineLabel(result.providerLabel.toUpperCase())
 
@@ -367,6 +352,7 @@ export default function AssistantPage() {
       speakResponse,
       state,
       togglePriority,
+      updateSettings,
       weather,
     ]
   )
@@ -436,7 +422,6 @@ export default function AssistantPage() {
             window.clearTimeout(silenceSubmitTimerRef.current)
           }
           if (clean.length >= 2) {
-            // Auto-send smoothly 1.15s after the user finishes speaking
             silenceSubmitTimerRef.current = window.setTimeout(() => {
               const spoken = transcriptBufferRef.current.trim()
               if (spoken) {
@@ -462,7 +447,7 @@ export default function AssistantPage() {
         rec.start()
       }
     } catch {
-      setMicNote('Microphone unavailable — type below or grant mic permission for live voice.')
+      setMicNote('Microphone unavailable — type below or grant mic access for voice control.')
       stopMicResources()
     }
   }, [isListening, stopMicResources, transmitPrompt])
@@ -512,7 +497,7 @@ export default function AssistantPage() {
       async (pos) => {
         const nextPlace: GeoPlace = {
           name: 'My Position',
-          displayName: `GPS Lock (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)})`,
+          displayName: `GPS (${pos.coords.latitude.toFixed(3)}, ${pos.coords.longitude.toFixed(3)})`,
           lat: pos.coords.latitude,
           lon: pos.coords.longitude,
         }
@@ -525,22 +510,6 @@ export default function AssistantPage() {
     )
   }
 
-  const telemetry = useMemo(() => computeJarvisTelemetry(state), [state])
-  const monthKey = getCurrentMonthKey()
-  const unpaidTotal = useMemo(
-    () => state.bills.reduce((s, b) => s + getBillRemainingForMonth(b, monthKey), 0),
-    [state.bills, monthKey]
-  )
-  const totalCash = useMemo(() => state.accounts.reduce((s, a) => s + a.balance, 0), [state.accounts])
-  const todayIso = getTodayIso()
-  const todayOpenBig3 = useMemo(
-    () =>
-      state.priorities.filter(
-        (p) => !p.completed && p.scope === 'daily' && p.isMajor && (!p.dateIso || p.dateIso === todayIso)
-      ),
-    [state.priorities, todayIso]
-  )
-
   const waveState: VoiceWaveState = isSpeaking
     ? 'speaking'
     : isListening
@@ -552,119 +521,39 @@ export default function AssistantPage() {
           : 'idle'
 
   const coreMode: CoreActivityMode = waveState
-  const hasConversation = messages.length > 0
   const lastAssistantMsg = [...messages].reverse().find((m) => m.role === 'assistant') ?? null
-  const isMapView = spatialMode === 'map' || spatialMode === 'globe'
-
-  const quickCommands = [
-    { label: 'Brief me', prompt: 'Brief me' },
-    { label: 'Tactical Map', prompt: `Open map of ${focusPlace.name}` },
-    { label: '3D Globe', prompt: 'Open 3D globe' },
-    { label: 'Bills & Cash', prompt: 'What bills do I owe?' },
-    { label: 'Local Weather', prompt: `What's the weather in ${focusPlace.name}?` },
-  ]
+  const isMapProjected = spatialMode === 'map' || spatialMode === 'globe'
 
   return (
     <section
       ref={chamberRef}
-      className={`assistant-chamber ${isMapView ? 'hud-map-active' : 'hud-core-active'}`}
+      className={`assistant-chamber pure-brain-mode ${isMapProjected ? 'hud-map-active' : ''}`}
       data-wave-state={waveState}
-      aria-label="JARVIS Neural Interface"
+      aria-label="JARVIS Neural Brain"
     >
-      {/* Ambient Edge LED Glow Overlay */}
       <div className="chamber-led-ambient" aria-hidden="true" />
 
-      {/* Stark Futuristic HUD Corner Reticles */}
-      <div className="hud-corner hud-tl" aria-hidden="true" />
-      <div className="hud-corner hud-tr" aria-hidden="true" />
-      <div className="hud-corner hud-bl" aria-hidden="true" />
-      <div className="hud-corner hud-br" aria-hidden="true" />
-
-      {/* Full-bleed Living 3D Neural Core (Core Mode) */}
-      {!isMapView && (
+      {/* Unobstructed Stylized Holographic Orb in Dark Void */}
+      {!isMapProjected && (
         <div className="assistant-core-backdrop" aria-hidden="true">
           <IntelligenceCore
             mode={coreMode}
-            elevated={hasConversation}
+            elevated={false}
             voiceAmpRef={voiceAmpRef}
             className="assistant-core-canvas"
           />
-          <div className={`hud-orbital-reticle ${coreMode}`} />
         </div>
       )}
 
-      {/* Top Spatial HUD Header & Mode Switcher */}
+      {/* Minimal Top Bar: Pure Brain Identity + Optional Transcript & Settings */}
       <header className="assistant-hud-top">
         <div className="assistant-hud-identity">
           <span className={`assistant-pulse-dot ${coreMode}`} />
           <span className="assistant-hud-code">J.A.R.V.I.S.</span>
           <span className="assistant-led-bus">{activeEngineLabel}</span>
-
-          <div className="hud-mode-switch" role="tablist" aria-label="Spatial HUD mode">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={spatialMode === 'core'}
-              className={`hud-mode-btn ${spatialMode === 'core' ? 'active' : ''}`}
-              onClick={() => setSpatialMode('core')}
-            >
-              <Compass size={11} />
-              Core
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={spatialMode === 'map'}
-              className={`hud-mode-btn ${spatialMode === 'map' ? 'active' : ''}`}
-              onClick={() => setSpatialMode('map')}
-            >
-              <MapIcon size={11} />
-              Map
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={spatialMode === 'globe'}
-              className={`hud-mode-btn ${spatialMode === 'globe' ? 'active' : ''}`}
-              onClick={() => setSpatialMode('globe')}
-            >
-              <Globe size={11} />
-              3D Globe
-            </button>
-          </div>
         </div>
 
         <div className="assistant-hud-controls">
-          <button
-            type="button"
-            className={`assistant-clear-btn ${memoryOpen ? 'active' : ''}`}
-            onClick={() => setMemoryOpen((v) => !v)}
-            title="View & teach persistent AI memory"
-          >
-            <Brain size={12} />
-            Memory ({(state.aiMemories ?? []).length})
-          </button>
-
-          <button
-            type="button"
-            className="assistant-clear-btn"
-            onClick={() => setActiveSection('settings')}
-            title="Configure free AI brain (Gemini/Groq) & Voice"
-          >
-            <SlidersHorizontal size={12} />
-            AI &amp; Voice
-          </button>
-
-          <button
-            type="button"
-            className="assistant-clear-btn"
-            onClick={() => transmitPrompt('Brief me')}
-            title="Run live executive briefing"
-          >
-            <Zap size={12} />
-            Brief
-          </button>
-
           <button
             type="button"
             className={`assistant-clear-btn ${handsFreeLoop ? 'active' : ''}`}
@@ -674,10 +563,20 @@ export default function AssistantPage() {
               if (next && !isListening) void toggleMicListening()
               if (!next && isListening) stopMicResources()
             }}
-            title="Hands-free continuous conversation loop"
+            title="Hands-free continuous voice loop"
           >
             <Radio size={12} />
             Auto-Voice
+          </button>
+
+          <button
+            type="button"
+            className={`assistant-clear-btn ${transcriptOpen ? 'active' : ''}`}
+            onClick={() => setTranscriptOpen((v) => !v)}
+            title="Open conversation transcript"
+          >
+            <MessageSquare size={12} />
+            Transcript{messages.length > 0 ? ` (${messages.length})` : ''}
           </button>
 
           {voiceEnabled && voices.length > 0 && (state.settings.voiceProvider ?? 'browser') === 'browser' && (
@@ -688,7 +587,7 @@ export default function AssistantPage() {
               aria-label="Select voice"
               title="Browser speech voice"
             >
-              {voices.slice(0, 12).map((v) => (
+              {voices.slice(0, 10).map((v) => (
                 <option key={v.voiceURI} value={v.voiceURI}>
                   {v.name.replace(/Microsoft\s+|\s+-\s+English.*$/g, '')} ({v.lang})
                 </option>
@@ -706,99 +605,42 @@ export default function AssistantPage() {
               }
               setVoiceEnabled((v) => !v)
             }}
-            title={voiceEnabled ? 'Mute voice' : 'Enable voice'}
             aria-label={voiceEnabled ? 'Mute voice' : 'Enable voice'}
+            title={voiceEnabled ? 'Mute voice' : 'Enable voice'}
           >
             {voiceEnabled ? <Volume2 size={13} /> : <VolumeX size={13} />}
           </button>
 
-          {hasConversation && (
-            <button
-              type="button"
-              className="assistant-clear-btn"
-              onClick={() => {
-                speechHandleRef.current?.stop()
-                setIsSpeaking(false)
-                setMessages([])
-              }}
-              title="Clear thread"
-            >
-              <RotateCcw size={12} />
-              Clear
-            </button>
-          )}
+          <button
+            type="button"
+            className="assistant-clear-btn"
+            onClick={() => setActiveSection('settings')}
+            title="AI Models & Voice Setup"
+            aria-label="AI Models and Voice Setup"
+          >
+            <SlidersHorizontal size={12} />
+          </button>
         </div>
       </header>
 
-      {memoryOpen && (
-        <div className="hud-memory-drawer" role="dialog" aria-label="JARVIS Persistent Memory">
-          <div className="hud-memory-header">
-            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
-              <Brain size={14} style={{ color: '#67e8f9' }} />
-              <span>NEURAL LONG-TERM MEMORY ({(state.aiMemories ?? []).length})</span>
-            </div>
-            <button
-              type="button"
-              className="assistant-clear-btn"
-              onClick={() => setMemoryOpen(false)}
-              aria-label="Close memory panel"
-            >
-              <X size={12} />
-            </button>
-          </div>
-          <form
-            className="hud-memory-form"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (!memoryDraft.trim()) return
-              addAiMemory(memoryDraft.trim(), 'fact', 'Taught directly')
-              setMemoryDraft('')
-            }}
-          >
-            <input
-              value={memoryDraft}
-              onChange={(e) => setMemoryDraft(e.target.value)}
-              placeholder="Teach JARVIS a permanent fact or preference..."
-              aria-label="Teach JARVIS a new memory"
-            />
-            <button type="submit" className="holo-map-btn primary">
-              Learn
-            </button>
-          </form>
-          <div className="hud-memory-list">
-            {(state.aiMemories ?? []).length === 0 ? (
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-                No memories stored yet. Say &ldquo;Remember that...&rdquo; or ask JARVIS to research a topic and it automatically saves insights here.
-              </div>
-            ) : (
-              (state.aiMemories ?? []).map((m) => (
-                <div key={m.id} className="hud-memory-item">
-                  <div style={{ minWidth: 0, flex: 1 }}>
-                    <div style={{ fontSize: '12px', color: '#e2e8f0' }}>{m.fact}</div>
-                    <div style={{ fontSize: '10px', color: '#7dd3fc', marginTop: '2px' }}>
-                      {m.category.toUpperCase()} · {m.learnedAt}
-                      {m.source ? ` · ${m.source}` : ''}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="assistant-clear-btn"
-                    onClick={() => deleteAiMemory(m.id)}
-                    aria-label="Delete memory"
-                  >
-                    <X size={11} />
-                  </button>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Center Stage: Interactive Map/Globe OR Futuristic Telemetry Wings + Conversation */}
-      <div className={`assistant-stage-body ${hasConversation ? 'has-chat' : 'empty'}`}>
-        {isMapView ? (
+      {/* Center Stage: Open Void over Orb, OR On-Demand Projection ONLY when summoned */}
+      <div className="assistant-stage-body">
+        {isMapProjected && (
           <div className="hud-map-stage">
+            <div className="hud-projection-bar">
+              <span>ON-DEMAND SPATIAL PROJECTION</span>
+              <button
+                type="button"
+                className="assistant-clear-btn"
+                onClick={() => {
+                  setSpatialMode('core')
+                  setRoute(null)
+                }}
+              >
+                <X size={12} />
+                Dismiss
+              </button>
+            </div>
             <HolographicMapHud
               spatialMode={spatialMode === 'globe' ? 'globe' : 'map'}
               onSwitchMode={(m) => setSpatialMode(m)}
@@ -820,103 +662,98 @@ export default function AssistantPage() {
                 if (wx) setWeather(wx)
               }}
             />
-
-            {lastAssistantMsg && (
-              <div className="hud-map-reply-toast">
-                <span className="hud-toast-tag">J.A.R.V.I.S.</span>
-                <span className="hud-toast-text">{lastAssistantMsg.text}</span>
-              </div>
-            )}
           </div>
-        ) : !hasConversation ? (
-          <div className="assistant-empty-hero hud-hero-grid">
-            {/* Left Futuristic Telemetry Wing */}
-            <aside className="hud-wing hud-wing-left">
-              <div className="hud-card">
-                <div className="hud-card-label">LOCAL CHRONOMETRY</div>
-                <div className="hud-clock-readout tabular">{hudClock}</div>
-                <div className="hud-card-sub">
-                  {new Intl.DateTimeFormat('en-US', {
-                    weekday: 'short',
-                    month: 'short',
-                    day: 'numeric',
-                  }).format(new Date())}
-                </div>
-              </div>
+        )}
 
-              <div className="hud-card">
-                <div className="hud-card-label">
-                  <CloudSun size={11} />
-                  <span>ATMOSPHERIC TELEMETRY</span>
+        {!isMapProjected && mediaProjection && (
+          <div className="hud-media-projection">
+            <div className="hud-media-card">
+              <div className="hud-media-top">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                  <Play size={14} style={{ color: '#e2e8f0', flexShrink: 0 }} />
+                  <div style={{ minWidth: 0 }}>
+                    <div className="hud-media-title">{mediaProjection.title}</div>
+                    <div className="hud-media-sub">{mediaProjection.subtitle}</div>
+                  </div>
                 </div>
-                {weather ? (
-                  <>
-                    <div className="hud-wx-temp tabular">{weather.temperatureF}°F</div>
-                    <div className="hud-card-sub">
-                      {weather.condition} · Wind {weather.windMph} mph · {weather.precipChance}% rain
-                    </div>
-                    <div className="hud-card-meta">{weather.locationLabel}</div>
-                    {weather.tideHint && <div className="hud-card-meta">Swell: {weather.tideHint}</div>}
-                  </>
-                ) : (
-                  <div className="hud-card-sub">Scanning local atmospheric sensors...</div>
-                )}
-              </div>
-            </aside>
-
-            <div className="assistant-hero-spacer" />
-
-            {/* Right OS Vitals Wing */}
-            <aside className="hud-wing hud-wing-right">
-              <div className="hud-card">
-                <div className="hud-card-label">
-                  <Activity size={11} />
-                  <span>OS VITALS</span>
-                </div>
-                <div className="hud-score-row">
-                  <span className="hud-wx-temp tabular">{telemetry.overallScore}</span>
-                  <span className="hud-grade-pill">{telemetry.overallGrade}</span>
-                </div>
-                <div className="hud-card-sub">
-                  {todayOpenBig3.length} Big 3 focus{todayOpenBig3.length === 1 ? '' : 'es'} open today
-                </div>
-              </div>
-
-              <div className="hud-card">
-                <div className="hud-card-label">
-                  <Wallet size={11} />
-                  <span>FINANCIAL PULSE</span>
-                </div>
-                <div className="hud-stat-val tabular">${totalCash.toLocaleString()}</div>
-                <div className="hud-card-sub">
-                  {unpaidTotal > 0 ? `$${unpaidTotal.toLocaleString()} due this month` : 'Monthly bills clear'}
-                </div>
-              </div>
-            </aside>
-
-            {/* Bottom-center Quick Holo Starter Chips */}
-            <div className="assistant-starter-row hud-quick-row">
-              {quickCommands.map((cmd) => (
                 <button
-                  key={cmd.label}
                   type="button"
-                  className="assistant-starter-chip"
-                  onClick={() => transmitPrompt(cmd.prompt)}
+                  className="assistant-clear-btn"
+                  onClick={() => setMediaProjection(null)}
+                  aria-label="Dismiss media card"
                 >
-                  <Sparkles size={11} />
-                  {cmd.label}
+                  <X size={12} />
                 </button>
-              ))}
+              </div>
+              {mediaProjection.summary && (
+                <div className="hud-media-summary">{mediaProjection.summary}</div>
+              )}
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                <a
+                  href={mediaProjection.youtubeUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="holo-map-btn primary"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <ExternalLink size={11} />
+                  Open on YouTube
+                </a>
+                <a
+                  href={mediaProjection.webUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="holo-map-btn"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <ExternalLink size={11} />
+                  Source
+                </a>
+              </div>
             </div>
           </div>
-        ) : (
-          <div className="assistant-thread-scroll">
-            <div className="assistant-thread-inner">
-              {messages.map((msg) => (
-                <div
-                  key={msg.id}
-                  className={`assistant-msg ${msg.role === 'user' ? 'user' : 'ai'}`}
+        )}
+      </div>
+
+      {/* Collapsible Transcript Slide-Over Drawer (Only visible when user clicks Transcript) */}
+      {transcriptOpen && (
+        <aside className="hud-transcript-drawer" aria-label="Conversation Transcript">
+          <div className="hud-memory-header">
+            <span>CONVERSATION LOG ({messages.length})</span>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  className="assistant-clear-btn"
+                  onClick={() => {
+                    speechHandleRef.current?.stop()
+                    setIsSpeaking(false)
+                    setMessages([])
+                  }}
                 >
+                  <RotateCcw size={11} />
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                className="assistant-clear-btn"
+                onClick={() => setTranscriptOpen(false)}
+                aria-label="Close transcript"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+
+          <div className="hud-transcript-scroll">
+            {messages.length === 0 ? (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)', padding: '8px 0' }}>
+                No conversation yet. Speak into the mic or type below—the text log stays tucked here so the neural core stays unobstructed.
+              </div>
+            ) : (
+              messages.map((msg) => (
+                <div key={msg.id} className={`assistant-msg ${msg.role === 'user' ? 'user' : 'ai'}`}>
                   <div className="assistant-msg-meta">
                     <span>{msg.role === 'user' ? 'YOU' : 'J.A.R.V.I.S.'}</span>
                     {msg.provider && (
@@ -944,29 +781,37 @@ export default function AssistantPage() {
                     ))}
                   </div>
                 </div>
-              ))}
-
-              {isThinking && (
-                <div className="assistant-msg ai">
-                  <div className="assistant-msg-meta">
-                    <span>J.A.R.V.I.S.</span>
-                  </div>
-                  <div className="assistant-thinking-pill">
-                    <span className="assistant-thinking-dots">
-                      <span />
-                      <span />
-                      <span />
-                    </span>
-                    <span>Processing live telemetry...</span>
-                  </div>
-                </div>
-              )}
-
-              <div ref={streamEndRef} />
-            </div>
+              ))
+            )}
+            <div ref={streamEndRef} />
           </div>
-        )}
-      </div>
+        </aside>
+      )}
+
+      {/* Subtle Whisper Caption Strip (never covers the spinning orb!) */}
+      {(isThinking || lastAssistantMsg) && (
+        <div
+          className="hud-whisper-strip"
+          onClick={() => setTranscriptOpen(true)}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setTranscriptOpen(true)
+          }}
+          title="Click to read full transcript"
+        >
+          {isThinking ? (
+            <span className="hud-whisper-thinking">Analyzing...</span>
+          ) : lastAssistantMsg ? (
+            <>
+              {lastAssistantMsg.actions && lastAssistantMsg.actions.length > 0 && (
+                <span className="hud-whisper-action">{lastAssistantMsg.actions[0]}</span>
+              )}
+              <span className="hud-whisper-text">{lastAssistantMsg.text}</span>
+            </>
+          ) : null}
+        </div>
+      )}
 
       {/* Live Oscilloscope Ribbon */}
       <VoiceWaveform
@@ -978,7 +823,7 @@ export default function AssistantPage() {
 
       {micNote && <div className="assistant-mic-note">{micNote}</div>}
 
-      {/* Floating Command Dock */}
+      {/* Minimal Floating Command Dock */}
       <div className="assistant-dock-wrap">
         <form
           className={`assistant-command-dock ${
@@ -992,7 +837,7 @@ export default function AssistantPage() {
             type="button"
             className={`assistant-mic-btn ${isListening ? 'listening' : ''}`}
             onClick={() => void toggleMicListening()}
-            title={isListening ? 'Stop voice capture' : 'Speak (auto-sends when you pause)'}
+            title={isListening ? 'Stop voice capture' : 'Speak naturally (auto-sends on pause)'}
             aria-label={isListening ? 'Stop voice capture' : 'Speak into microphone'}
           >
             {isListening ? <Mic size={16} /> : <MicOff size={15} />}
@@ -1005,8 +850,8 @@ export default function AssistantPage() {
             onKeyDown={handleKeyDown}
             placeholder={
               isListening
-                ? 'Listening — speak naturally (auto-sends on pause)...'
-                : 'Ask anything, "open map of Seattle", "route to Portland", "brief me"...'
+                ? 'Listening — speak naturally...'
+                : 'Talk to J.A.R.V.I.S...'
             }
             aria-label="Message J.A.R.V.I.S."
           />

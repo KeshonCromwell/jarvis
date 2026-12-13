@@ -111,6 +111,36 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
 
+    const openrouterKey = process.env.OPENROUTER_API_KEY?.trim()
+    if (openrouterKey) {
+      const model = process.env.OPENROUTER_MODEL?.trim() || 'meta-llama/llama-3.3-70b-instruct:free'
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${openrouterKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            ...history.map((m) => ({ role: m.role, content: m.text })),
+            { role: 'user', content: prompt },
+          ],
+        }),
+      })
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>
+        }
+        const reply = json.choices?.[0]?.message?.content?.trim()
+        if (reply) {
+          return Response.json({ ok: true, reply, provider: `OpenRouter (${model})` })
+        }
+      }
+    }
+
     return Response.json({ ok: false, configured: false }, { status: 200 })
   } catch (err) {
     return Response.json(
