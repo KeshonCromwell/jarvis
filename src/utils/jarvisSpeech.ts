@@ -1,32 +1,48 @@
 import type { JarvisSettings } from '../types/jarvis'
 
+export const ELEVENLABS_JARVIS_PRESETS = [
+  { id: 'JBFqnCBsd6RMkjVDRZzb', label: 'George — Warm British Butler (Recommended)' },
+  { id: 'onwK4e9ZLuTAKqWW03F9', label: 'Daniel — Crisp British Intelligence' },
+  { id: 'nPczCjzI2devNBz1zQrb', label: 'Brian — Deep Calm Authority' },
+  { id: 'custom', label: 'Custom Voice ID...' },
+] as const
+
+export const OPENAI_TTS_VOICES = [
+  { id: 'onyx', label: 'Onyx — Deep Cinematic' },
+  { id: 'fable', label: 'Fable — British Expressive' },
+  { id: 'echo', label: 'Echo — Crisp Balanced' },
+] as const
+
 export function rankJarvisVoice(voice: SpeechSynthesisVoice): number {
   const n = voice.name.toLowerCase()
   const lang = voice.lang.toLowerCase()
   let score = 0
-  if (lang === 'en-gb') score += 50
+  if (lang === 'en-gb') score += 60
   else if (lang.startsWith('en')) score += 10
   else return -100
 
-  if (n.includes('ryan') && n.includes('online')) score += 100
-  if (n.includes('thomas') && n.includes('online')) score += 90
-  if (n.includes('google uk english male')) score += 85
-  if (n.includes('george')) score += 75
-  if (n.includes('daniel')) score += 70
-  if (n.includes('arthur') || n.includes('oliver') || n.includes('alfie')) score += 65
-  if (n.includes('natural')) score += 20
-  if (/(female|hazel|libby|sonia|maisie|kate|serena|zira|susan)/i.test(n)) score -= 45
+  if (n.includes('ryan') && n.includes('natural')) score += 130
+  if (n.includes('ryan') && n.includes('online')) score += 115
+  if (n.includes('thomas') && n.includes('natural')) score += 115
+  if (n.includes('thomas') && n.includes('online')) score += 100
+  if (n.includes('google uk english male')) score += 88
+  if (n.includes('daniel')) score += 82
+  if (n.includes('george')) score += 78
+  if (n.includes('arthur') || n.includes('oliver') || n.includes('alfie')) score += 72
+  if (n.includes('natural')) score += 25
+  if (/(female|hazel|libby|sonia|maisie|kate|serena|zira|susan|heera)/i.test(n)) score -= 55
   return score
 }
 
 export function toSpokenText(rawText: string, settings: JarvisSettings): string {
   let out = rawText
-    .replace(/[•·|]/g, ', ')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/[•·|*_`#]/g, ' ')
     .replace(/\n+/g, '. ')
     .replace(/\s+/g, ' ')
     .trim()
 
-  // Custom phonetic name override if provided in Settings
   const opName = settings.operatorName?.trim()
   const phonetic = settings.phoneticOperatorName?.trim()
   if (opName && phonetic) {
@@ -34,7 +50,6 @@ export function toSpokenText(rawText: string, settings: JarvisSettings): string 
     out = out.replace(new RegExp(`\\b${escaped}\\b`, 'gi'), phonetic)
   }
 
-  // Always pronounce "Keshon" phonetically as "Keyshawn"
   out = out.replace(/\bkeshon\b/gi, 'Keyshawn')
   return out
 }
@@ -55,7 +70,7 @@ export function speakWithJarvisEngine(opts: {
 }): SpeechHandle {
   const { text, settings, voiceEnabled, selectedVoiceURI, voices = [], onAmp, onStart, onEnd } = opts
   const spoken = toSpokenText(text, settings)
-  const fallbackMs = Math.min(12000, Math.max(2400, spoken.length * 58))
+  const fallbackMs = Math.min(18000, Math.max(2200, spoken.length * 64))
 
   let cancelled = false
   let activeAudio: HTMLAudioElement | null = null
@@ -63,10 +78,12 @@ export function speakWithJarvisEngine(opts: {
   let activeUrl: string | null = null
   let rafId = 0
   let safetyTimer = 0
+  let synthPulseRaf = 0
 
   const cleanup = () => {
     cancelled = true
     cancelAnimationFrame(rafId)
+    cancelAnimationFrame(synthPulseRaf)
     window.clearTimeout(safetyTimer)
     onAmp?.(0)
     if (activeAudio) {
@@ -93,6 +110,7 @@ export function speakWithJarvisEngine(opts: {
     if (cancelled) return
     cancelled = true
     cancelAnimationFrame(rafId)
+    cancelAnimationFrame(synthPulseRaf)
     window.clearTimeout(safetyTimer)
     onAmp?.(0)
     if (activeUrl) {
@@ -112,9 +130,9 @@ export function speakWithJarvisEngine(opts: {
       try {
         window.speechSynthesis.cancel()
         const utter = new SpeechSynthesisUtterance(spoken)
-        utter.rate = 1.09
-        utter.pitch = 0.91
-        utter.volume = 0.96
+        utter.rate = 0.99
+        utter.pitch = 0.86
+        utter.volume = 0.98
 
         const available = voices.length > 0 ? voices : window.speechSynthesis.getVoices()
         const chosen =
@@ -124,10 +142,27 @@ export function speakWithJarvisEngine(opts: {
           [...available].sort((a, b) => rankJarvisVoice(b) - rankJarvisVoice(a))[0]
         if (chosen) utter.voice = chosen
 
+        // Drive live waveform & orb amplitude smoothly even during native speechSynthesis
+        let boundaryEnergy = 0.45
+        const pumpSynth = () => {
+          if (cancelled) return
+          const t = performance.now() * 0.008
+          const organic = 0.28 + Math.abs(Math.sin(t) * Math.cos(t * 0.63)) * 0.44
+          boundaryEnergy += (organic - boundaryEnergy) * 0.22
+          onAmp?.(Math.min(0.86, boundaryEnergy))
+          synthPulseRaf = requestAnimationFrame(pumpSynth)
+        }
+        utter.onboundary = () => {
+          boundaryEnergy = Math.min(0.88, boundaryEnergy + 0.28)
+        }
+        utter.onstart = () => {
+          synthPulseRaf = requestAnimationFrame(pumpSynth)
+        }
         utter.onend = finishOnce
         utter.onerror = finishOnce
         window.speechSynthesis.speak(utter)
-        safetyTimer = window.setTimeout(finishOnce, fallbackMs + 4000)
+        synthPulseRaf = requestAnimationFrame(pumpSynth)
+        safetyTimer = window.setTimeout(finishOnce, fallbackMs + 4500)
         return
       } catch {
         // Silent timer fallback below
@@ -183,10 +218,9 @@ export function speakWithJarvisEngine(opts: {
   if (
     voiceEnabled &&
     settings.voiceProvider === 'elevenlabs' &&
-    settings.elevenLabsApiKey?.trim() &&
-    settings.elevenLabsVoiceId?.trim()
+    settings.elevenLabsApiKey?.trim()
   ) {
-    const voiceId = settings.elevenLabsVoiceId.trim()
+    const voiceId = settings.elevenLabsVoiceId?.trim() || ELEVENLABS_JARVIS_PRESETS[0].id
     fetch(`https://api.elevenlabs.io/v1/text-to-speech/${encodeURIComponent(voiceId)}`, {
       method: 'POST',
       headers: {
@@ -196,7 +230,35 @@ export function speakWithJarvisEngine(opts: {
       body: JSON.stringify({
         text: spoken,
         model_id: 'eleven_multilingual_v2',
-        voice_settings: { stability: 0.65, similarity_boost: 0.85 },
+        voice_settings: { stability: 0.72, similarity_boost: 0.86, style: 0.18 },
+      }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`)
+        return res.blob()
+      })
+      .then((blob) => playAudioBlob(blob))
+      .catch(() => speakBrowserFallback())
+
+    return { stop: cleanup }
+  }
+
+  if (
+    voiceEnabled &&
+    settings.voiceProvider === 'openai-tts' &&
+    settings.openaiApiKey?.trim()
+  ) {
+    const voice = settings.openaiTtsVoice?.trim() || 'onyx'
+    fetch('https://api.openai.com/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${settings.openaiApiKey.trim()}`,
+      },
+      body: JSON.stringify({
+        model: 'tts-1',
+        voice,
+        input: spoken,
       }),
     })
       .then((res) => {

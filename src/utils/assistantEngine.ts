@@ -18,6 +18,7 @@ import {
   fetchWeatherForCoords,
   geocodeLocation,
   lookupKnowledgeAnswer,
+  performTrustedResearch,
   type GeoPlace,
   type RouteResult,
   type WeatherTelemetry,
@@ -37,7 +38,8 @@ export type JarvisActions = Pick<
   | 'addBill'
   | 'logBillPayment'
   | 'addProject'
->
+> &
+  Partial<Pick<JarvisContextValue, 'addAiMemory'>>
 
 export interface HudSpatialContext {
   spatialMode: 'core' | 'map' | 'globe'
@@ -136,8 +138,13 @@ function buildOsSystemContext(state: JarvisState, hud?: HudSpatialContext): stri
       ? `Map lock: ${hud.focusPlace.displayName} (${hud.focusPlace.lat.toFixed(2)}, ${hud.focusPlace.lon.toFixed(2)})`
       : 'Standby'
 
+  const learnedMemories = (state.aiMemories ?? [])
+    .slice(0, 24)
+    .map((m) => `- [${m.category}] ${m.fact}${m.source ? ` (${m.source})` : ''}`)
+    .join('\n')
+
   return `You are J.A.R.V.I.S., a hyper-intelligent, calm, articulate AI chief-of-staff inspired by Iron Man, assisting ${name}.
-Speak concisely (2-5 crisp, executive sentences unless a full breakdown is requested). Address ${name} naturally.
+Speak concisely (2-5 crisp, executive sentences unless a deeper research synthesis is requested). Address ${name} naturally and verify claims against live web/OS telemetry when present.
 Today's date is ${todayIso}. Local HUD view: ${hud?.spatialMode ?? 'core'} | Telemetry: ${envLine}.
 
 LIVE OS STATE:
@@ -151,10 +158,14 @@ LIVE OS STATE:
 - Nutrition Targets: ${recNutrition.calories} kcal, ${recNutrition.protein}g P, ${recNutrition.carbs}g C, ${recNutrition.fats}g F
 - Active Projects: ${state.projects.map((p) => `${p.name} (${p.progress}%)`).join(', ') || 'None'}
 
+LEARNED LONG-TERM MEMORY (${(state.aiMemories ?? []).length} stored facts):
+${learnedMemories || 'No permanent facts learned yet — whenever the user shares a preference, goal, or verified research takeaway worth remembering long-term, emit [[LEARN_FACT|<fact>|<preference|fact|research|routine>]] on its own line.'}
+
 SAVED RESEARCH & NOTES:
 ${researchNotes || 'No Research notes uploaded yet.'}
 
-OPTIONAL ACTION TAGS (emit on a separate line ONLY when performing a requested OS or HUD action):
+OPTIONAL ACTION TAGS (emit on a separate line ONLY when performing a requested OS, memory, or HUD action):
+[[LEARN_FACT|<concise fact or preference to remember permanently>|<preference|fact|research|routine>]]
 [[OPEN_MAP|<city or location>]]
 [[OPEN_GLOBE|<city or location>]]
 [[ROUTE_MAP|<origin>|<destination>]]
@@ -319,6 +330,12 @@ async function executeModelActionTags(
       )
       actions.setWorkoutsSplit(split)
       executed.push(`Built ${split.length}-day workout split`)
+    } else if (cmd === 'LEARN_FACT' && parts[0]) {
+      const cat = (['preference', 'fact', 'research', 'routine'].includes(parts[1])
+        ? parts[1]
+        : 'fact') as 'preference' | 'fact' | 'research' | 'routine'
+      actions.addAiMemory?.(parts[0], cat, 'Learned in conversation')
+      executed.push(`Learned: ${parts[0].slice(0, 42)}`)
     } else if (cmd === 'ADD_NOTE' && parts[0]) {
       const cat = (['Quick Note', 'Idea', 'Research', 'Saved Link'].includes(parts[1])
         ? parts[1]
@@ -357,6 +374,33 @@ async function tryDirectOsAndHudExecution(
   const weekStartIso = getWeekStartIso(todayIso)
   const monthKey = getCurrentMonthKey()
   const address = state.settings.operatorName?.trim() || 'sir'
+
+  // 0. Explicit Self-Learning & Memory recall
+  const learnMatch = raw.match(
+    /^(?:remember(?:\s+that)?|learn(?:\s+this)?|keep\s+in\s+mind(?:\s+that)?|memorize)\s*(?::|-)?\s*(.+)$/is
+  )
+  if (learnMatch && learnMatch[1].trim()) {
+    const fact = learnMatch[1].trim()
+    actions.addAiMemory?.(fact, /\b(prefer|always|like|hate|want|morning|night)\b/i.test(fact) ? 'preference' : 'fact', 'Direct instruction')
+    return {
+      reply: `Committed to permanent memory, ${address}: "${fact}". I will factor this into future plans and briefings.`,
+      executed: [`Learned: ${fact.slice(0, 42)}`],
+    }
+  }
+
+  if (/^(?:what\s+(?:do\s+you\s+)?(?:remember|know\s+about\s+me)|show\s+(?:your\s+)?memory|what\s+have\s+you\s+learned)[?.!]*$/i.test(q)) {
+    const mems = state.aiMemories ?? []
+    if (mems.length === 0) {
+      return {
+        reply: `My long-term memory bank is empty right now, ${address}. Say "Remember that ..." anytime or ask me to research a topic and I will retain key insights automatically.`,
+        executed: [],
+      }
+    }
+    return {
+      reply: `I currently retain ${mems.length} learned insights:\n${mems.slice(0, 6).map((m) => `• ${m.fact}`).join('\n')}`,
+      executed: [],
+    }
+  }
 
   // 1. Return to Core Orb HUD
   if (/^(?:close|exit|hide)\s+(?:the\s+)?(?:map|globe)|^(?:back\s+to|show|switch\s+to)\s+(?:the\s+)?(?:orb|core)(?:\s+hud)?$/i.test(raw)) {
@@ -758,7 +802,11 @@ async function tryDirectOsAndHudExecution(
   return null
 }
 
-export async function generateSmartLocalReply(prompt: string, state: JarvisState): Promise<{
+export async function generateSmartLocalReply(
+  prompt: string,
+  state: JarvisState,
+  actions?: JarvisActions
+): Promise<{
   reply: string
   providerLabel: string
 }> {
@@ -891,19 +939,55 @@ export async function generateSmartLocalReply(prompt: string, state: JarvisState
     }
   }
 
-  // 6. Live Knowledge & Web Lookup (Wikipedia + DuckDuckGo)
+  // 6. Live Trusted Web Research & Auto-Indexing (if explicitly asked to research / look up)
+  const researchCmdMatch = prompt
+    .trim()
+    .match(
+      /^(?:please\s+)?(?:research|investigate|pull\s+(?:data|research)\s+(?:on|about)|look\s+up|search\s+(?:trusted\s+sources\s+)?(?:for|about))\s+(.+?)[?.!]*$/i
+    )
+  if (researchCmdMatch && researchCmdMatch[1].trim()) {
+    const topic = researchCmdMatch[1].trim()
+    const res = await performTrustedResearch(topic)
+    if (res && res.findings.length > 0) {
+      const top = res.findings[0]
+      const extraSources = res.findings
+        .slice(1, 3)
+        .map((f) => `${f.title} (${f.source})`)
+        .join('; ')
+      actions?.addAiMemory?.(
+        `${top.title}: ${top.snippet.slice(0, 180)}`,
+        'research',
+        top.source
+      )
+      return {
+        reply: `${top.snippet}\n\nTrusted Source: ${top.source} — ${top.title}${extraSources ? ` (also referenced: ${extraSources})` : ''}. Saved key insight to long-term memory.`,
+        providerLabel: `${top.source} Live Research`,
+      }
+    }
+  }
+
+  // 7. Live Knowledge & Web Lookup (Wikipedia + DuckDuckGo + arXiv)
   const knowledge = await lookupKnowledgeAnswer(prompt)
   if (knowledge) {
     return {
-      reply: `${knowledge.summary} (Source: ${knowledge.title})`,
+      reply: `${knowledge.summary} (Trusted source: ${knowledge.source} — ${knowledge.title})`,
       providerLabel: knowledge.source,
     }
   }
 
   return {
-    reply: `Ready on your command, ${address}. Try "open map of Seattle", "what's the weather", "brief me", "what bills do I owe", "pay $150 toward Puget Sound Energy", or connect Gemini / OpenAI / Ollama in Settings for deep open-ended reasoning.`,
+    reply: `Ready, ${address}. Ask me to research any topic, say "Remember that ...", try "open map of Seattle", or connect a free Google Gemini or Groq key in Settings for full GPT-level conversation.`,
     providerLabel: 'J.A.R.V.I.S. Neural Core',
   }
+}
+
+function needsLiveWebGrounding(prompt: string): boolean {
+  const q = prompt.trim().toLowerCase()
+  if (q.length < 8) return false
+  if (/^(hi|hello|hey|thanks|thank you|ok|okay)\b/.test(q)) return false
+  return /\b(what|why|how|who|when|where|research|study|science|compare|explain|best|latest|difference|recommend|worth|pros|cons)\b/.test(
+    q
+  )
 }
 
 export async function runJarvisCommand(opts: {
@@ -915,7 +999,15 @@ export async function runJarvisCommand(opts: {
 }): Promise<AssistantTurnResult> {
   const { prompt, history, state, actions, hud } = opts
 
-  // 1. Deterministic OS mutations, live map/globe/route, weather, & executive brief
+  // Auto-learn clear personal declarations effortlessly in the background
+  const selfFactMatch = prompt.match(
+    /^(?:i\s+(?:live\s+in|work\s+at|work\s+as|prefer|always\s+want|have\s+(?:a|an)\s+|weigh\s+)|my\s+(?:goal|target|company|utility|schedule|favorite)\s+is\s+)(.{4,90})$/i
+  )
+  if (selfFactMatch) {
+    actions.addAiMemory?.(prompt.trim().replace(/[.]+$/, ''), 'fact', 'Auto-learned from user')
+  }
+
+  // 1. Deterministic OS mutations, live map/globe/route, weather, & memory recall
   const direct = await tryDirectOsAndHudExecution(prompt, state, actions, hud)
   if (direct) {
     return {
@@ -927,9 +1019,29 @@ export async function runJarvisCommand(opts: {
   }
 
   const provider = state.settings.llmProvider ?? 'local-rules'
-  const systemPrompt = buildOsSystemContext(state, hud)
+  const hasExternalBrain =
+    (provider === 'gemini' && Boolean(state.settings.geminiApiKey?.trim())) ||
+    (provider === 'groq' && Boolean(state.settings.groqApiKey?.trim())) ||
+    (provider === 'ollama' && Boolean(state.settings.ollamaUrl?.trim())) ||
+    (provider === 'openai' && Boolean(state.settings.openaiApiKey?.trim()))
 
-  // 2. Client-configured Google Gemini
+  // When an intelligent LLM is connected, enrich factual/research questions with live trusted web telemetry (RAG)
+  let webGroundingBlock = ''
+  if (hasExternalBrain && needsLiveWebGrounding(prompt)) {
+    const res = await performTrustedResearch(prompt).catch(() => null)
+    if (res && res.findings.length > 0) {
+      webGroundingBlock =
+        `\n\nLIVE TRUSTED WEB TELEMETRY FOR THIS QUERY:\n` +
+        res.findings
+          .map((f, idx) => `[${idx + 1}] (${f.source}) ${f.title}: ${f.snippet}`)
+          .join('\n') +
+        `\nCite relevant sources concisely if helpful.`
+    }
+  }
+
+  const systemPrompt = `${buildOsSystemContext(state, hud)}${webGroundingBlock}`
+
+  // 2. Client-configured Google Gemini (Free tier / custom key)
   if (provider === 'gemini' && state.settings.geminiApiKey?.trim()) {
     try {
       const model = state.settings.geminiModel?.trim() || 'gemini-2.5-flash'
@@ -966,9 +1078,52 @@ export async function runJarvisCommand(opts: {
         }
       }
     } catch {
-      const fallback = await generateSmartLocalReply(prompt, state)
+      const fallback = await generateSmartLocalReply(prompt, state, actions)
       return {
         reply: `${fallback.reply}\n\n(Note: Gemini API call failed — verify your Gemini API key in Settings.)`,
+        executedActions: [],
+        providerLabel: fallback.providerLabel,
+      }
+    }
+  }
+
+  // 3. Client-configured Groq Llama 3.3 (Free ultra-fast cloud inference)
+  if (provider === 'groq' && state.settings.groqApiKey?.trim()) {
+    try {
+      const model = state.settings.groqModel?.trim() || 'llama-3.3-70b-versatile'
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${state.settings.groqApiKey.trim()}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            ...history.slice(-8).map((m) => ({ role: m.role, content: m.text })),
+            { role: 'user', content: prompt },
+          ],
+        }),
+      })
+      if (!res.ok) throw new Error(`Groq HTTP ${res.status}`)
+      const json = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>
+      }
+      const rawReply = json.choices?.[0]?.message?.content?.trim()
+      if (rawReply) {
+        const parsed = await executeModelActionTags(rawReply, state, actions, hud)
+        return {
+          reply: parsed.cleanText,
+          executedActions: parsed.executed,
+          providerLabel: `Groq (${model})`,
+          hudEffect: parsed.hudEffect,
+        }
+      }
+    } catch {
+      const fallback = await generateSmartLocalReply(prompt, state, actions)
+      return {
+        reply: `${fallback.reply}\n\n(Note: Groq request failed — verify your free Groq API key in Settings.)`,
         executedActions: [],
         providerLabel: fallback.providerLabel,
       }
@@ -1089,8 +1244,7 @@ export async function runJarvisCommand(opts: {
     // Offline or static preview: proceed smoothly to local smart core + live tools
   }
 
-  // 6. Smart Local Core + Live Telemetry + Knowledge Lookup
-  const localResult = await generateSmartLocalReply(prompt, state)
+  const localResult = await generateSmartLocalReply(prompt, state, actions)
   return {
     reply: localResult.reply,
     executedActions: [],

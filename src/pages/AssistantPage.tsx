@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Activity,
   ArrowUp,
+  Brain,
   CheckCircle2,
   CloudSun,
   Compass,
@@ -11,10 +12,12 @@ import {
   MicOff,
   Radio,
   RotateCcw,
+  SlidersHorizontal,
   Sparkles,
   Volume2,
   VolumeX,
   Wallet,
+  X,
   Zap,
 } from 'lucide-react'
 import HolographicMapHud from '../components/HolographicMapHud'
@@ -87,6 +90,8 @@ export default function AssistantPage() {
     addBill,
     logBillPayment,
     addProject,
+    addAiMemory,
+    deleteAiMemory,
   } = useJarvis()
 
   const [input, setInput] = useState('')
@@ -95,6 +100,8 @@ export default function AssistantPage() {
   const [isSpeaking, setIsSpeaking] = useState(false)
   const [isListening, setIsListening] = useState(false)
   const [handsFreeLoop, setHandsFreeLoop] = useState(false)
+  const [memoryOpen, setMemoryOpen] = useState(false)
+  const [memoryDraft, setMemoryDraft] = useState('')
   const [voiceEnabled, setVoiceEnabled] = useState(true)
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
   const [selectedVoiceURI, setSelectedVoiceURI] = useState<string>('')
@@ -315,6 +322,7 @@ export default function AssistantPage() {
           addBill,
           logBillPayment,
           addProject,
+          addAiMemory,
         },
       }).then((result) => {
         if (result.hudEffect) {
@@ -340,6 +348,7 @@ export default function AssistantPage() {
       })
     },
     [
+      addAiMemory,
       addBill,
       addEquipment,
       addNote,
@@ -628,6 +637,26 @@ export default function AssistantPage() {
         <div className="assistant-hud-controls">
           <button
             type="button"
+            className={`assistant-clear-btn ${memoryOpen ? 'active' : ''}`}
+            onClick={() => setMemoryOpen((v) => !v)}
+            title="View & teach persistent AI memory"
+          >
+            <Brain size={12} />
+            Memory ({(state.aiMemories ?? []).length})
+          </button>
+
+          <button
+            type="button"
+            className="assistant-clear-btn"
+            onClick={() => setActiveSection('settings')}
+            title="Configure free AI brain (Gemini/Groq) & Voice"
+          >
+            <SlidersHorizontal size={12} />
+            AI &amp; Voice
+          </button>
+
+          <button
+            type="button"
             className="assistant-clear-btn"
             onClick={() => transmitPrompt('Brief me')}
             title="Run live executive briefing"
@@ -700,6 +729,71 @@ export default function AssistantPage() {
           )}
         </div>
       </header>
+
+      {memoryOpen && (
+        <div className="hud-memory-drawer" role="dialog" aria-label="JARVIS Persistent Memory">
+          <div className="hud-memory-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '7px' }}>
+              <Brain size={14} style={{ color: '#67e8f9' }} />
+              <span>NEURAL LONG-TERM MEMORY ({(state.aiMemories ?? []).length})</span>
+            </div>
+            <button
+              type="button"
+              className="assistant-clear-btn"
+              onClick={() => setMemoryOpen(false)}
+              aria-label="Close memory panel"
+            >
+              <X size={12} />
+            </button>
+          </div>
+          <form
+            className="hud-memory-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!memoryDraft.trim()) return
+              addAiMemory(memoryDraft.trim(), 'fact', 'Taught directly')
+              setMemoryDraft('')
+            }}
+          >
+            <input
+              value={memoryDraft}
+              onChange={(e) => setMemoryDraft(e.target.value)}
+              placeholder="Teach JARVIS a permanent fact or preference..."
+              aria-label="Teach JARVIS a new memory"
+            />
+            <button type="submit" className="holo-map-btn primary">
+              Learn
+            </button>
+          </form>
+          <div className="hud-memory-list">
+            {(state.aiMemories ?? []).length === 0 ? (
+              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+                No memories stored yet. Say &ldquo;Remember that...&rdquo; or ask JARVIS to research a topic and it automatically saves insights here.
+              </div>
+            ) : (
+              (state.aiMemories ?? []).map((m) => (
+                <div key={m.id} className="hud-memory-item">
+                  <div style={{ minWidth: 0, flex: 1 }}>
+                    <div style={{ fontSize: '12px', color: '#e2e8f0' }}>{m.fact}</div>
+                    <div style={{ fontSize: '10px', color: '#7dd3fc', marginTop: '2px' }}>
+                      {m.category.toUpperCase()} · {m.learnedAt}
+                      {m.source ? ` · ${m.source}` : ''}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="assistant-clear-btn"
+                    onClick={() => deleteAiMemory(m.id)}
+                    aria-label="Delete memory"
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Center Stage: Interactive Map/Globe OR Futuristic Telemetry Wings + Conversation */}
       <div className={`assistant-stage-body ${hasConversation ? 'has-chat' : 'empty'}`}>

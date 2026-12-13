@@ -294,65 +294,128 @@ export async function computeNavigationRoute(
   }
 }
 
-export async function lookupKnowledgeAnswer(query: string): Promise<{
-  title: string
+export interface TrustedResearchResult {
+  query: string
   summary: string
-  source: string
-} | null> {
+  findings: Array<{
+    title: string
+    snippet: string
+    url: string
+    source: string
+  }>
+}
+
+export async function performTrustedResearch(query: string): Promise<TrustedResearchResult | null> {
   const cleaned = query
-    .replace(/^(?:who|what|when|where|why|how)\s+(?:is|was|are|were|did|do|does)\s+/i, '')
-    .replace(/^(?:tell me about|explain|define|look up|search for|what's)\s+/i, '')
+    .replace(
+      /^(?:please\s+)?(?:research|look\s+up|search(?:\s+the\s+web)?(?:\s+for)?|find\s+out(?:\s+about)?|tell\s+me\s+about|explain|define)\s+/i,
+      ''
+    )
+    .replace(/^(?:who|what|when|where|why|how)\s+(?:is|was|are|were|did|do|does|can|should)\s+/i, '')
     .replace(/[?.!]+$/, '')
     .trim()
 
-  if (cleaned.length < 2) return null
+  const searchTerm = cleaned.length >= 2 ? cleaned : query.replace(/[?.!]+$/, '').trim()
+  if (searchTerm.length < 2) return null
 
   try {
-    const searchRes = await fetch(
-      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(cleaned)}&limit=1&namespace=0&format=json&origin=*`
+    const apiRes = await fetch(`/api/jarvis-research?q=${encodeURIComponent(searchTerm)}`)
+    if (apiRes.ok) {
+      const json = (await apiRes.json()) as {
+        ok?: boolean
+        findings?: Array<{ title: string; snippet: string; url: string; source: string }>
+      }
+      if (json.ok && json.findings && json.findings.length > 0) {
+        return {
+          query: searchTerm,
+          summary: json.findings[0].snippet,
+          findings: json.findings,
+        }
+      }
+    }
+  } catch {
+    // Offline or local static preview: use direct CORS sources below
+  }
+
+  const findings: TrustedResearchResult['findings'] = []
+  try {
+    const wikiSearch = await fetch(
+      `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchTerm)}&srlimit=2&utf8=1&format=json&origin=*`
     )
-    if (searchRes.ok) {
-      const arr = (await searchRes.json()) as [string, string[], string[], string[]]
-      const topTitle = arr?.[1]?.[0]
-      if (topTitle) {
+    if (wikiSearch.ok) {
+      const wData = (await wikiSearch.json()) as {
+        query?: { search?: Array<{ title: string; snippet: string }> }
+      }
+      const hits = wData.query?.search ?? []
+      if (hits[0]) {
         const sumRes = await fetch(
-          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle)}`
+          `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(hits[0].title)}`
         )
         if (sumRes.ok) {
-          const sumJson = (await sumRes.json()) as { title?: string; extract?: string }
+          const sumJson = (await sumRes.json()) as {
+            title?: string
+            extract?: string
+            content_urls?: { desktop?: { page?: string } }
+          }
           if (sumJson.extract) {
-            return {
-              title: sumJson.title || topTitle,
-              summary: sumJson.extract.split(/(?<=[.!?])\s+/).slice(0, 3).join(' '),
-              source: 'Wikipedia Telemetry',
-            }
+            findings.push({
+              title: sumJson.title || hits[0].title,
+              snippet: sumJson.extract.split(/(?<=[.!?])\s+/).slice(0, 3).join(' '),
+              url: sumJson.content_urls?.desktop?.page || '',
+              source: 'Wikipedia',
+            })
           }
         }
       }
     }
   } catch {
-    // Try DuckDuckGo instant answer fallback
+    // Fallback below
   }
 
   try {
     const ddgRes = await fetch(
-      `https://api.duckduckgo.com/?q=${encodeURIComponent(cleaned)}&format=json&no_html=1&skip_disambig=1`
+      `https://api.duckduckgo.com/?q=${encodeURIComponent(searchTerm)}&format=json&no_html=1&skip_disambig=1`
     )
     if (ddgRes.ok) {
-      const ddg = (await ddgRes.json()) as { Heading?: string; AbstractText?: string }
+      const ddg = (await ddgRes.json()) as {
+        Heading?: string
+        AbstractText?: string
+        AbstractURL?: string
+        AbstractSource?: string
+      }
       if (ddg.AbstractText) {
-        return {
-          title: ddg.Heading || cleaned,
-          summary: ddg.AbstractText.split(/(?<=[.!?])\s+/).slice(0, 3).join(' '),
-          source: 'Knowledge Graph',
-        }
+        findings.unshift({
+          title: ddg.Heading || searchTerm,
+          snippet: ddg.AbstractText.split(/(?<=[.!?])\s+/).slice(0, 3).join(' '),
+          url: ddg.AbstractURL || '',
+          source: ddg.AbstractSource || 'Knowledge Graph',
+        })
       }
     }
   } catch {
     // Ignore
   }
 
-  return null
+  if (findings.length === 0) return null
+  return {
+    query: searchTerm,
+    summary: findings[0].snippet,
+    findings,
+  }
+}
+
+export async function lookupKnowledgeAnswer(query: string): Promise<{
+  title: string
+  summary: string
+  source: string
+} | null> {
+  const res = await performTrustedResearch(query)
+  if (!res || res.findings.length === 0) return null
+  return {
+    title: res.findings[0].title,
+    summary: res.findings[0].snippet,
+    source: res.findings[0].source,
+  }
 }
 
 export function evaluateSafeMathExpression(raw: string): string | null {

@@ -20,6 +20,7 @@ export default function AssistantCoreWidget() {
     addBill,
     logBillPayment,
     addProject,
+    addAiMemory,
   } = useJarvis()
 
   const [prompt, setPrompt] = useState('')
@@ -52,6 +53,7 @@ export default function AssistantCoreWidget() {
         addBill,
         logBillPayment,
         addProject,
+        addAiMemory,
       },
     })
 

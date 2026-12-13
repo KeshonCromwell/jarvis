@@ -81,6 +81,36 @@ export async function POST(request: Request): Promise<Response> {
       }
     }
 
+    const groqKey = process.env.GROQ_API_KEY?.trim()
+    if (groqKey) {
+      const model = process.env.GROQ_MODEL?.trim() || 'llama-3.3-70b-versatile'
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${groqKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            ...history.map((m) => ({ role: m.role, content: m.text })),
+            { role: 'user', content: prompt },
+          ],
+        }),
+      })
+
+      if (res.ok) {
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string } }>
+        }
+        const reply = json.choices?.[0]?.message?.content?.trim()
+        if (reply) {
+          return Response.json({ ok: true, reply, provider: `Groq (${model})` })
+        }
+      }
+    }
+
     return Response.json({ ok: false, configured: false }, { status: 200 })
   } catch (err) {
     return Response.json(

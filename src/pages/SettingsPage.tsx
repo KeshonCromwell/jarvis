@@ -22,7 +22,11 @@ import { AVATAR_PRESETS, parsePresetAvatarId } from '../utils/avatarPresets'
 import { useJarvis } from '../store/useJarvis'
 import { estimateStorageBytes } from '../store/storage'
 import { useAppUpdater } from '../utils/appUpdater'
-import { speakWithJarvisEngine } from '../utils/jarvisSpeech'
+import {
+  ELEVENLABS_JARVIS_PRESETS,
+  OPENAI_TTS_VOICES,
+  speakWithJarvisEngine,
+} from '../utils/jarvisSpeech'
 import type { SpeechHandle } from '../utils/jarvisSpeech'
 
 export default function SettingsPage() {
@@ -355,12 +359,13 @@ export default function SettingsPage() {
                 </button>
               </div>
 
-              <div className="pill-tabs" style={{ marginBottom: '10px' }}>
+              <div className="pill-tabs" style={{ marginBottom: '10px', flexWrap: 'wrap' }}>
                 {(
                   [
-                    { id: 'browser', label: 'Browser Built-In' },
-                    { id: 'elevenlabs', label: 'ElevenLabs Clone' },
-                    { id: 'local-tts', label: 'Local XTTS / Piper' },
+                    { id: 'browser', label: 'Browser Built-In (Free)' },
+                    { id: 'elevenlabs', label: 'ElevenLabs Neural (Free Tier)' },
+                    { id: 'openai-tts', label: 'OpenAI Neural' },
+                    { id: 'local-tts', label: 'Local Kokoro / Piper' },
                   ] as const
                 ).map((mode) => (
                   <button
@@ -375,30 +380,87 @@ export default function SettingsPage() {
               </div>
 
               {voiceProvider === 'browser' && (
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  Browser synthesis uses installed OS voices (does not include actor voice clones). Choose <strong>ElevenLabs Clone</strong> or a local <strong>XTTS-v2 / Piper</strong> server to speak in a cloned JARVIS voice.
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  <strong>Free cinematic voice tip:</strong> Open JARVIS in <strong>Microsoft Edge</strong> on Windows/Mac to automatically unlock Microsoft&apos;s free <strong>Ryan Online (Natural)</strong> &amp; <strong>Thomas Online (Natural)</strong> British neural voices, or use <strong>ElevenLabs (Free 10k chars/mo)</strong> on Chrome &amp; iPhone.
                 </div>
               )}
 
               {voiceProvider === 'elevenlabs' && (
-                <div className="field-row-2">
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div className="field-row-2">
+                    <div className="field-group">
+                      <label htmlFor="el-voice-preset">British JARVIS Voice Preset</label>
+                      <select
+                        id="el-voice-preset"
+                        value={
+                          ELEVENLABS_JARVIS_PRESETS.some(
+                            (p) => p.id !== 'custom' && p.id === (state.settings.elevenLabsVoiceId || ELEVENLABS_JARVIS_PRESETS[0].id)
+                          )
+                            ? state.settings.elevenLabsVoiceId || ELEVENLABS_JARVIS_PRESETS[0].id
+                            : 'custom'
+                        }
+                        onChange={(e) => {
+                          if (e.target.value !== 'custom') {
+                            updateSettings({ elevenLabsVoiceId: e.target.value })
+                          } else {
+                            updateSettings({ elevenLabsVoiceId: '' })
+                          }
+                        }}
+                      >
+                        {ELEVENLABS_JARVIS_PRESETS.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor="el-api-key">ElevenLabs API Key (free tier at elevenlabs.io)</label>
+                      <input
+                        id="el-api-key"
+                        type="password"
+                        value={state.settings.elevenLabsApiKey ?? ''}
+                        placeholder="sk_... (stored locally)"
+                        onChange={(e) => updateSettings({ elevenLabsApiKey: e.target.value })}
+                      />
+                    </div>
+                  </div>
                   <div className="field-group">
-                    <label htmlFor="el-voice-id">ElevenLabs Voice ID</label>
+                    <label htmlFor="el-voice-id">Custom Voice ID (optional — pre-selected: George British)</label>
                     <input
                       id="el-voice-id"
-                      value={state.settings.elevenLabsVoiceId ?? ''}
-                      placeholder="Paste custom JARVIS Voice ID"
+                      value={state.settings.elevenLabsVoiceId ?? ELEVENLABS_JARVIS_PRESETS[0].id}
+                      placeholder={ELEVENLABS_JARVIS_PRESETS[0].id}
                       onChange={(e) => updateSettings({ elevenLabsVoiceId: e.target.value })}
                     />
                   </div>
+                </div>
+              )}
+
+              {voiceProvider === 'openai-tts' && (
+                <div className="field-row-2">
                   <div className="field-group">
-                    <label htmlFor="el-api-key">ElevenLabs API Key</label>
+                    <label htmlFor="oai-tts-voice">Neural Voice Profile</label>
+                    <select
+                      id="oai-tts-voice"
+                      value={state.settings.openaiTtsVoice ?? 'onyx'}
+                      onChange={(e) => updateSettings({ openaiTtsVoice: e.target.value })}
+                    >
+                      {OPENAI_TTS_VOICES.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field-group">
+                    <label htmlFor="oai-tts-key-hint">Uses your OpenAI API Key below</label>
                     <input
-                      id="el-api-key"
+                      id="oai-tts-key-hint"
                       type="password"
-                      value={state.settings.elevenLabsApiKey ?? ''}
-                      placeholder="xi-api-key (stored locally)"
-                      onChange={(e) => updateSettings({ elevenLabsApiKey: e.target.value })}
+                      value={state.settings.openaiApiKey ?? ''}
+                      placeholder="sk-... (stored locally)"
+                      onChange={(e) => updateSettings({ openaiApiKey: e.target.value })}
                     />
                   </div>
                 </div>
@@ -429,20 +491,21 @@ export default function SettingsPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <Cpu size={15} style={{ color: 'var(--accent-bright)' }} />
                   <div>
-                    <div style={{ fontSize: '13px', fontWeight: 500 }}>J.A.R.V.I.S. Reasoning &amp; Research Brain</div>
+                    <div style={{ fontSize: '13px', fontWeight: 500 }}>J.A.R.V.I.S. Reasoning, Web Research &amp; Learning Brain</div>
                     <div style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                      Executes OS commands now · connect local Ollama (free) or OpenAI for deep reasoning
+                      Live trusted web research &amp; memory active · add a free Gemini or Groq key for Alexa/GPT-level intelligence
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="pill-tabs" style={{ marginBottom: '10px' }}>
+              <div className="pill-tabs" style={{ marginBottom: '10px', flexWrap: 'wrap' }}>
                 {(
                   [
-                    { id: 'local-rules', label: 'Smart Core + Live Tools' },
-                    { id: 'gemini', label: 'Google Gemini' },
-                    { id: 'ollama', label: 'Ollama (Local AI)' },
+                    { id: 'local-rules', label: 'Built-In + Web Research' },
+                    { id: 'gemini', label: 'Gemini (Free Key)' },
+                    { id: 'groq', label: 'Groq Llama 3.3 (Free Key)' },
+                    { id: 'ollama', label: 'Ollama (Local PC)' },
                     { id: 'openai', label: 'OpenAI API' },
                   ] as const
                 ).map((mode) => (
@@ -458,8 +521,8 @@ export default function SettingsPage() {
               </div>
 
               {llmProvider === 'local-rules' && (
-                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.45 }}>
-                  Intelligent command engine + live weather, interactive tactical map/routing, knowledge lookup, math, bills, priorities, and workouts active immediately. Connect <strong>Google Gemini</strong>, <strong>Ollama</strong>, or <strong>OpenAI</strong> for open-ended deep reasoning.
+                <div style={{ fontSize: '11.5px', color: 'var(--text-muted)', lineHeight: 1.5 }}>
+                  Runs OS commands, live map/globe routing, weather, math, learned memories, and live trusted web research automatically. Select <strong>Gemini (Free Key)</strong> (aistudio.google.com/apikey) or <strong>Groq Llama 3.3 (Free Key)</strong> (console.groq.com) for full frontier conversational reasoning with zero monthly cost.
                 </div>
               )}
 
@@ -475,13 +538,37 @@ export default function SettingsPage() {
                     />
                   </div>
                   <div className="field-group">
-                    <label htmlFor="gemini-key">Gemini API Key</label>
+                    <label htmlFor="gemini-key">Free Gemini Key (aistudio.google.com/apikey)</label>
                     <input
                       id="gemini-key"
                       type="password"
                       value={state.settings.geminiApiKey ?? ''}
                       placeholder="AIza... (stored locally)"
                       onChange={(e) => updateSettings({ geminiApiKey: e.target.value })}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {llmProvider === 'groq' && (
+                <div className="field-row-2">
+                  <div className="field-group">
+                    <label htmlFor="groq-model">Groq Model</label>
+                    <input
+                      id="groq-model"
+                      value={state.settings.groqModel ?? 'llama-3.3-70b-versatile'}
+                      placeholder="llama-3.3-70b-versatile"
+                      onChange={(e) => updateSettings({ groqModel: e.target.value })}
+                    />
+                  </div>
+                  <div className="field-group">
+                    <label htmlFor="groq-key">Free Groq Key (console.groq.com/keys)</label>
+                    <input
+                      id="groq-key"
+                      type="password"
+                      value={state.settings.groqApiKey ?? ''}
+                      placeholder="gsk_... (stored locally)"
+                      onChange={(e) => updateSettings({ groqApiKey: e.target.value })}
                     />
                   </div>
                 </div>
@@ -547,7 +634,7 @@ export default function SettingsPage() {
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '12px', color: 'var(--text-secondary)' }}>
                   <BookOpen size={14} />
                   <span>
-                    <strong>{researchCount}</strong> research notes indexed for AI context
+                    <strong>{researchCount}</strong> research notes &amp; <strong>{(state.aiMemories ?? []).length}</strong> learned memories active
                   </span>
                 </div>
                 <button

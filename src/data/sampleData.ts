@@ -243,4 +243,5 @@ export const FRESH_JARVIS_STATE: JarvisState = {
     fats: 0,
   },
   meals: [],
+  aiMemories: [],
 }

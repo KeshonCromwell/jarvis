@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type {
   AccountTransaction,
+  AiMemoryEntry,
   BankAccount,
   BillItem,
   CloudSyncInfo,
@@ -140,6 +141,9 @@ export interface JarvisContextValue {
   updateMeal: (id: string, patch: Partial<Omit<MealEntry, 'id'>>) => void
   deleteMeal: (id: string) => void
   updatePillarScore: (pillarId: string, score: number, consistencyDays?: number) => void
+  addAiMemory: (fact: string, category?: AiMemoryEntry['category'], source?: string) => void
+  deleteAiMemory: (id: string) => void
+  clearAiMemories: () => void
   importBackupJson: (rawJson: string) => { ok: boolean; error?: string }
   resetAllData: () => void
   cloudSync: CloudSyncInfo

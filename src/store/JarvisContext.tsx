@@ -21,6 +21,7 @@ import {
 import { JarvisContext } from './useJarvis'
 import type {
   AccountTransaction,
+  AiMemoryEntry,
   BankAccount,
   BillItem,
   CloudSyncInfo,
@@ -1441,6 +1442,45 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
     }))
   }
 
+  function addAiMemory(
+    fact: string,
+    category: AiMemoryEntry['category'] = 'fact',
+    source?: string
+  ) {
+    const clean = fact.trim()
+    if (!clean) return
+    const key = clean.toLowerCase()
+    setState((prev) => {
+      const existing = prev.aiMemories ?? []
+      if (existing.some((m) => m.fact.toLowerCase() === key)) return prev
+      const entry: AiMemoryEntry = {
+        id: `mem-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        fact: clean,
+        category,
+        learnedAt: getTodayIso(),
+        source,
+      }
+      return {
+        ...prev,
+        aiMemories: [entry, ...existing].slice(0, 60),
+      }
+    })
+  }
+
+  function deleteAiMemory(id: string) {
+    setState((prev) => ({
+      ...prev,
+      aiMemories: (prev.aiMemories ?? []).filter((m) => m.id !== id),
+    }))
+  }
+
+  function clearAiMemories() {
+    setState((prev) => ({
+      ...prev,
+      aiMemories: [],
+    }))
+  }
+
   function importBackupJson(rawJson: string): { ok: boolean; error?: string } {
     try {
       const parsed = JSON.parse(rawJson) as Partial<JarvisState>
@@ -1612,6 +1652,9 @@ export function JarvisProvider({ children }: { children: ReactNode }) {
         updateMeal,
         deleteMeal,
         updatePillarScore,
+        addAiMemory,
+        deleteAiMemory,
+        clearAiMemories,
         importBackupJson,
         resetAllData,
         cloudSync,

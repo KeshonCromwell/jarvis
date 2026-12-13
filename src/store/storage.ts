@@ -96,6 +96,7 @@ export function normalizeJarvisState(parsed: Partial<JarvisState> | null | undef
           links: Array.isArray(p.links) ? p.links : [],
         }))
       : [],
+    aiMemories: Array.isArray(parsed.aiMemories) ? parsed.aiMemories : [],
   }
 }
 

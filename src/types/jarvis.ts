@@ -285,6 +285,14 @@ export interface DashboardWidgetConfig {
   order: number
 }
 
+export interface AiMemoryEntry {
+  id: string
+  fact: string
+  category: 'preference' | 'fact' | 'research' | 'routine'
+  learnedAt: string
+  source?: string
+}
+
 export interface JarvisSettings {
   operatorName: string
   phoneticOperatorName?: string
@@ -295,17 +303,20 @@ export interface JarvisSettings {
   sidebarCollapsed: boolean
   showNetWorth: boolean
   ambientGlowIntensity: 'subtle' | 'balanced'
-  voiceProvider?: 'browser' | 'elevenlabs' | 'local-tts'
+  voiceProvider?: 'browser' | 'elevenlabs' | 'openai-tts' | 'local-tts'
   elevenLabsApiKey?: string
   elevenLabsVoiceId?: string
+  openaiTtsVoice?: string
   localTtsEndpoint?: string
-  llmProvider?: 'local-rules' | 'gemini' | 'ollama' | 'openai'
+  llmProvider?: 'local-rules' | 'gemini' | 'groq' | 'ollama' | 'openai'
   ollamaUrl?: string
   ollamaModel?: string
   openaiApiKey?: string
   openaiModel?: string
   geminiApiKey?: string
   geminiModel?: string
+  groqApiKey?: string
+  groqModel?: string
 }
 
 export interface CloudSyncInfo {
@@ -344,4 +355,5 @@ export interface JarvisState {
   workoutLogs: WorkoutLog[]
   nutritionTargets: NutritionTargets
   meals: MealEntry[]
+  aiMemories?: AiMemoryEntry[]
 }
